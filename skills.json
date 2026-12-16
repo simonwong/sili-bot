@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "policy": {
+    "autoInstall": false,
+    "note": "For supply-chain security, silibot init and silibot update never auto-download or auto-install third-party skills. Built-in first-party silibot-* maintenance skills are managed locally in .agents/skills/ and .claude/skills/. Review external sources manually and install third-party skills via the skills CLI."
+  },
+  "recommended": [
+    {
+      "name": "find-skills",
+      "description": "Discover community open-source skills and inspect their instructions before installation.",
+      "install": "npx skills add vercel-labs/skills@find-skills",
+      "scope": "root"
+    },
+    {
+      "name": "skill-creator",
+      "description": "Turn repeated multi-step workflows into concise .agents/skills/<name>/SKILL.md packages.",
+      "install": "npx skills add anthropics/skills@skill-creator",
+      "scope": "root"
+    }
+  ]
+}

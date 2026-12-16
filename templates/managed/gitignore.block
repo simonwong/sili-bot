@@ -1,0 +1,16 @@
+.env
+.env.local
+bots/*/.env
+bots/*/.env.local
+.silibot/backups/
+.silibot/tmp/
+.silibot/lock
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+browser-profile/
+**/browser-profile/
+.DS_Store
+__pycache__/
+*.pyc

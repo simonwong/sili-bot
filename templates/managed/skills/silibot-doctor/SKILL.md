@@ -1,0 +1,34 @@
+---
+name: silibot-doctor
+description: Diagnose workspace health, guide bounded memory consolidation, and coordinate safe repairs.
+---
+
+# Silibot doctor
+
+Run workspace diagnostics, triage security errors first, and guide user-confirmed repairs and bounded memory cleanup.
+
+## Scope
+
+Run this procedure only as the main bot at the instance root. Never edit `AGENTS.md` or built-in `silibot-*` skill files directly.
+
+## Steps
+
+1. Run `silibot doctor --json` from the instance root and group checks by `error`, `warn`, and `ok`.
+2. Handle every `error` check before any cleanup or feature work:
+   - For `sensitive-tracked`, report only the tracked file path and never read or print `.env` contents. Tell the user to untrack the path with `git rm --cached <path>` and rotate any exposed credentials.
+   - For `nested-git`, confirm with the user before deleting the nested `.git` directory inside `bots/`.
+   - For corrupt `.gitignore` markers, show the error and ask the user to fix the `# >>> sili-bot managed >>>` and `# <<< sili-bot managed <<<` markers manually without guessing.
+   - For symlink errors, report the flagged path and ask the user to replace the symlink with a regular file or directory.
+3. For structural `warn` checks on missing required directories or a missing `.gitignore` managed block, explain what `--fix` changes and run `silibot doctor --fix` after user confirmation. If managed files are missing, outdated, or modified, use the `silibot-update` workflow instead.
+4. Review Tier-2 hygiene warnings with the user and apply only the cleanup steps they approve:
+   - For `memory-budget`, or when the user asks to consolidate memory, run a four-step pass on `MEMORY.md`: merge overlapping notes, remove stale or transient entries that recent work no longer needs, copy missed lessons or decisions with their reasons from recent `memory/daily/` logs, and move detailed material into `memory/topics/<topic>.md` with a one-line pointer until `MEMORY.md` stays at or below 150 lines and 4096 bytes. Keep `## Lessons` at the top, and audit a sub-bot `bots/<name>/MEMORY.md` only if the user asks to debug that sub-bot.
+   - For `user-budget`, trim stale details out of `USER.md` or move shared project notes into `shared/` or `memory/topics/` so `USER.md` stays under 1500 words.
+   - For `daily-archive`, extract durable facts and lessons from `memory/daily/` files older than 14 days into `memory/topics/` or `MEMORY.md`, then confirm before moving or deleting old daily logs.
+   - For `backup-bloat`, list `.silibot/backups/` snapshots and ask for confirmation before removing older snapshots while keeping the newest 3 to 5 snapshots.
+5. Re-run `silibot doctor` and report the updated `ok`, `warn`, and `error` counts.
+
+## Safety rules
+
+- Never read, print, or copy secret values from `.env`, `.env.local`, or `bots/*/.env`.
+- Never delete `MEMORY.md` entries, `memory/daily/` logs, or `.silibot/backups/` snapshots without explicit user confirmation.
+- Never load `bots/<name>/MEMORY.md` during routine root checks unless the user explicitly asks to audit that sub-bot.

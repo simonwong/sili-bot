@@ -1,0 +1,5 @@
+{
+  "id": "{{BOT_ID}}",
+  "description": "{{BOT_DESCRIPTION}}",
+  "requiredEnv": []
+}
