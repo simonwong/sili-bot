@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+*.log
+coverage/
+.silibot-test-tmp/
+dist/
+.test-dist/
+*.tsbuildinfo
+.agents/
+.claude/
+skills-lock.json
