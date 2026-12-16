@@ -43,6 +43,7 @@ import {
 import { planUpdate } from '../dist/update-engine.js';
 import { Workspace, assertSafeInsideRoot } from '../dist/workspace.js';
 import {
+  REPO_ROOT,
   TEMPLATES_DIR,
   createTempDir,
   readText,
@@ -50,6 +51,52 @@ import {
   writeJson,
   writeText,
 } from './helpers.js';
+
+const UNSLOP_BANNED_WORDS: readonly string[] = [
+  'additionally',
+  'crucial',
+  'delve',
+  'enhance',
+  'foster',
+  'landscape',
+  'pivotal',
+  'showcase',
+  'testament',
+  'underscore',
+  'vibrant',
+  'substrate',
+  'wedge',
+  'vector',
+  'nexus',
+  'primitive',
+  'harness',
+  'surface',
+  'scaffolding',
+  'paradigm',
+  'ratchet',
+  'north star',
+  'flywheel',
+  'serves as',
+  'stands as',
+  'boasts',
+  'utilize',
+  'leverage',
+];
+
+function assertNoUnslopViolations(
+  label: string,
+  text: string,
+  extraBannedWords: readonly string[] = [],
+): void {
+  const withoutComments = text.replace(/<!--[\s\S]*?-->/g, ' ');
+  assert.equal(/[—–]/.test(text), false, `${label} must contain no em/en dashes`);
+  assert.equal(/(?:->|→)/.test(withoutComments), false, `${label} must contain no arrows`);
+  const lower = text.toLowerCase();
+  for (const banned of [...UNSLOP_BANNED_WORDS, ...extraBannedWords]) {
+    const re = new RegExp(`\\b${banned}\\b`, 'i');
+    assert.equal(re.test(lower), false, `${label} contains banned unslop word "${banned}"`);
+  }
+}
 
 function isSilibotErrorWithCode(err: unknown, code: string): boolean {
   return err instanceof SilibotError && err.code === code;
@@ -66,36 +113,6 @@ test('managed AGENTS.md and built-in skill templates obey byte budgets and unslo
   assert.ok(subBytes > 0, 'sub.AGENTS.md must not be empty');
   assert.ok(rootBytes <= 6144, `root.AGENTS.md is ${rootBytes} UTF-8 bytes, exceeding 6144-byte budget`);
   assert.ok(subBytes <= 2048, `sub.AGENTS.md is ${subBytes} UTF-8 bytes, exceeding 2048-byte budget`);
-
-  const bannedWords = [
-    'additionally',
-    'crucial',
-    'delve',
-    'enhance',
-    'foster',
-    'landscape',
-    'pivotal',
-    'showcase',
-    'testament',
-    'underscore',
-    'vibrant',
-    'substrate',
-    'wedge',
-    'vector',
-    'nexus',
-    'primitive',
-    'harness',
-    'scaffolding',
-    'paradigm',
-    'ratchet',
-    'north star',
-    'flywheel',
-    'serves as',
-    'stands as',
-    'boasts',
-    'utilize',
-    'leverage',
-  ];
 
   const skillRelPaths: string[] = [];
   for (const name of BUILTIN_SKILL_NAMES) {
@@ -125,16 +142,36 @@ test('managed AGENTS.md and built-in skill templates obey byte budgets and unslo
 
   for (const rel of templateMdFiles) {
     const text = readText(path.join(TEMPLATES_DIR, rel));
-    const withoutComments = text.replace(/<!--[\s\S]*?-->/g, ' ');
     assert.equal(/[\u4e00-\u9fff]/.test(text), false, `${rel} must contain no CJK characters`);
-    assert.equal(/[—–]/.test(text), false, `${rel} must contain no em/en dashes`);
-    assert.equal(/(?:->|→)/.test(withoutComments), false, `${rel} must contain no arrows`);
-    const lower = text.toLowerCase();
-    for (const banned of bannedWords) {
-      const re = new RegExp(`\\b${banned}\\b`, 'i');
-      assert.equal(re.test(lower), false, `${rel} contains banned unslop word "${banned}"`);
-    }
+    assertNoUnslopViolations(rel, text);
   }
+});
+
+test('README.md and README.zh-CN.md follow bilingual links, CJK bounds, and unslop rules', () => {
+  const readmeEnPath = path.join(REPO_ROOT, 'README.md');
+  const readmeZhPath = path.join(REPO_ROOT, 'README.zh-CN.md');
+  assert.ok(fs.existsSync(readmeEnPath), 'README.md must exist');
+  assert.ok(fs.existsSync(readmeZhPath), 'README.zh-CN.md must exist');
+
+  const readmeEn = readText(readmeEnPath);
+  const readmeZh = readText(readmeZhPath);
+  const zhLink = '[\u7b80\u4f53\u4e2d\u6587](README.zh-CN.md)';
+  const enLink = '[English](README.md)';
+
+  assert.ok(readmeEn.includes(zhLink), 'README.md must link to README.zh-CN.md');
+  assert.ok(readmeZh.includes(enLink), 'README.zh-CN.md must link back to README.md');
+
+  const readmeEnWithoutLangLink = readmeEn.replace(zhLink, '');
+  assert.equal(
+    /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(readmeEnWithoutLangLink),
+    false,
+    'README.md must contain no CJK characters outside the README.zh-CN.md language link',
+  );
+  assert.equal(/[“”‘’]/.test(readmeEn), false, 'README.md must use straight quotes only');
+  assertNoUnslopViolations('README.md', readmeEn, ['features']);
+
+  assert.equal(/[—–]/.test(readmeZh), false, 'README.zh-CN.md must contain no em/en dashes');
+  assert.equal(/(?:->|→)/.test(readmeZh), false, 'README.zh-CN.md must contain no arrows');
 });
 
 test('Workspace: init, findRoot, open, and SILIBOT_ROOT handling', () => {
@@ -526,7 +563,8 @@ test('Text helpers, word/line counters, and LCS unified diff handle normalizatio
   assert.equal(countLines('one\ntwo\n'), 2);
   assert.equal(countLines(Array.from({ length: 150 }, (_, i) => `L${i}`).join('\r\n') + '\r\n'), 150);
   assert.equal(countWords('<!-- ignore me -->Hello world\n'), 2);
-  assert.equal(countWords('你好 world self-hosted <!-- skip 123 --> end'), 5);
+  // Verify Latin tokens and CJK ideographs (\u4f60\u597d) while ignoring HTML comments.
+  assert.equal(countWords('\u4f60\u597d world self-hosted <!-- skip 123 --> end'), 5);
   assert.equal(normalizeRelInput('  .\\bots\\alpha\\AGENTS.md  '), 'bots/alpha/AGENTS.md');
   assert.equal(normalizeRelInput('./AGENTS.md'), 'AGENTS.md');
   assert.equal(applyPlaceholders('{{A}} {{B}}', { A: 'x', '{{B}}': 'y' }), 'x y');
