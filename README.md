@@ -51,18 +51,18 @@ Global `--force` is rejected across all CLI commands. When a managed file has bo
 
 ## Installation
 
-Releases are published to npm as [`silibot`](https://www.npmjs.com/package/silibot). Never run mutable `main` branch code against a personal workspace: pin an exact released version and run `silibot update --check` before applying upgrades.
+Releases are published to npm as [`sili-bot`](https://www.npmjs.com/package/sili-bot). Never run mutable `main` branch code against a personal workspace: pin an exact released version and run `silibot update --check` before applying upgrades.
 
 ```bash
-# Option 1: Install globally from npm (exposes silibot and sili)
-npm install -g silibot@0.1.0
+# Option 1: Install globally from npm (exposes silibot, sili, and sili-bot)
+npm install -g sili-bot@0.1.0
 # or
-pnpm add -g silibot@0.1.0
+pnpm add -g sili-bot@0.1.0
 
 # Option 2: Run once without installing to create ./sili-bot
-npx silibot@0.1.0 init
+npx sili-bot@0.1.0 init
 # or
-pnpm dlx silibot@0.1.0 init
+pnpm dlx sili-bot@0.1.0 init
 
 # Option 3: Install globally from an exact commit SHA
 npm install -g "github:simonwong/sili-bot#<40-char-commit-sha>"
@@ -72,7 +72,7 @@ npm install -g "github:simonwong/sili-bot#<40-char-commit-sha>"
 
 ```bash
 pnpm install   # Also builds dist/ through the prepare script
-npm link   # Exposes global silibot and sili commands
+npm link   # Exposes global silibot, sili, and sili-bot commands
 ```
 
 ## Quick start

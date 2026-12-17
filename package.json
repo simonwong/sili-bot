@@ -1,5 +1,5 @@
 {
-  "name": "silibot",
+  "name": "sili-bot",
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
@@ -26,6 +26,7 @@
   },
   "packageManager": "pnpm@12.14.0",
   "bin": {
+    "sili-bot": "./bin/silibot.mjs",
     "silibot": "./bin/silibot.mjs",
     "sili": "./bin/silibot.mjs"
   },

@@ -71,7 +71,7 @@ Related change: `tsconfig.build.json` still emits `.d.ts`, because `test/*.ts` t
   - pnpm publishes natively with OIDC and logs fallbacks with `--loglevel=debug`. <https://pnpm.io/cli/publish>
   - Leave `registry-url` off `actions/setup-node`: a token written to `.npmrc` can pre-empt OIDC. <https://github.com/actions/setup-node/releases>
 - **First release:** a trusted publisher can only be added to a package that already exists. Publish `0.1.0` manually once (`npm login && pnpm publish`), then configure the trusted publisher (repo `simonwong/sili-bot`, workflow `release.yml`).
-- **Package name:** published as `silibot`, matching the primary `silibot` command so `npx silibot init` works without an extra bin. Both `silibot` and `sili-bot` returned 404 on the public registry on 2026-12-17. npm rejects new names that differ from an existing package only by punctuation, so publishing `silibot` also keeps `sili-bot` / `sili_bot` / `sili.bot` from being taken by others. The repository, product name (`KIT_NAME`), and default workspace directory stay `sili-bot`.
+- **Package name:** `silibot` was rejected on first publish (2026-12-17) with `403 Package name too similar to existing package valibot`. npm's typosquatting guard blocks new unscoped names close to popular packages, and scoped names are exempt. Trying `sili-bot` next; it ships an extra `sili-bot` bin so `npx sili-bot init` resolves a command. If `sili-bot` is rejected too (npm also normalizes punctuation when comparing names), fall back to a scoped name such as `@wsjsimon/silibot`, where `npx @wsjsimon/silibot init` runs the `silibot` bin.
 
 ## 4. Action versions in use (checked via GitHub releases API, 2026-12-17)
 

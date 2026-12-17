@@ -1,11 +1,11 @@
-# Versions and publishes the `silibot` npm package with Changesets + npm trusted publishing (OIDC).
+# Versions and publishes the `sili-bot` npm package with Changesets + npm trusted publishing (OIDC).
 # Layout follows https://changesets.dev/guide/automating (trusted publishing setup),
 # adapted to pnpm. `id-token: write` is granted only to the publish job.
 #
 # One-time setup:
 #   1. Publish the first version manually (`npm login && pnpm publish`), because npm
 #      only lets you add a trusted publisher to a package that already exists.
-#   2. On npmjs.com > silibot > Settings > Trusted publishing, add GitHub Actions with
+#   2. On npmjs.com > sili-bot > Settings > Trusted publishing, add GitHub Actions with
 #      repository `simonwong/sili-bot` and workflow filename `release.yml`.
 #   3. In GitHub repo Settings > Actions > General, enable
 #      "Allow GitHub Actions to create and approve pull requests".

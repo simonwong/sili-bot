@@ -51,18 +51,18 @@ Sili Bot 将工作区文件划分为三层所有权，确保内核升级不会�
 
 ## 安装
 
-正式版本发布在 npm 上，包名为 [`silibot`](https://www.npmjs.com/package/silibot)。切勿直接对个人工作区运行可变的 `main` 分支代码：请锁定精确的发布版本，并在升级前运行 `silibot update --check`。
+正式版本发布在 npm 上，包名为 [`sili-bot`](https://www.npmjs.com/package/sili-bot)。切勿直接对个人工作区运行可变的 `main` 分支代码：请锁定精确的发布版本，并在升级前运行 `silibot update --check`。
 
 ```bash
-# 方式 1：从 npm 全局安装（注册 silibot 与 sili 命令）
-npm install -g silibot@0.1.0
+# 方式 1：从 npm 全局安装（注册 silibot、sili 与 sili-bot 命令）
+npm install -g sili-bot@0.1.0
 # 或
-pnpm add -g silibot@0.1.0
+pnpm add -g sili-bot@0.1.0
 
 # 方式 2：免安装一次性初始化 ./sili-bot
-npx silibot@0.1.0 init
+npx sili-bot@0.1.0 init
 # 或
-pnpm dlx silibot@0.1.0 init
+pnpm dlx sili-bot@0.1.0 init
 
 # 方式 3：按精确 Commit SHA 全局安装
 npm install -g "github:simonwong/sili-bot#<40-char-commit-sha>"
@@ -72,7 +72,7 @@ npm install -g "github:simonwong/sili-bot#<40-char-commit-sha>"
 
 ```bash
 pnpm install   # 同时通过 prepare 脚本构建 dist/
-npm link   # 注册全局 silibot 与 sili 命令
+npm link   # 注册全局 silibot、sili 与 sili-bot 命令
 ```
 
 ## 快速开始
