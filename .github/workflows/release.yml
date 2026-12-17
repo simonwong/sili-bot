@@ -1,0 +1,113 @@
+# Versions and publishes the `silibot` npm package with Changesets + npm trusted publishing (OIDC).
+# Layout follows https://changesets.dev/guide/automating (trusted publishing setup),
+# adapted to pnpm. `id-token: write` is granted only to the publish job.
+#
+# One-time setup:
+#   1. Publish the first version manually (`npm login && pnpm publish`), because npm
+#      only lets you add a trusted publisher to a package that already exists.
+#   2. On npmjs.com > silibot > Settings > Trusted publishing, add GitHub Actions with
+#      repository `simonwong/sili-bot` and workflow filename `release.yml`.
+#   3. In GitHub repo Settings > Actions > General, enable
+#      "Allow GitHub Actions to create and approve pull requests".
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  select-mode:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.select-mode.outputs.mode }}
+      publish-plan-artifact-id: ${{ steps.select-mode.outputs.publish-plan-artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - id: select-mode
+        uses: changesets/action/select-mode@v2
+
+  # Pending changesets: open or update the "chore: release" pull request.
+  version:
+    if: needs.select-mode.outputs.mode == 'version'
+    needs: select-mode
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: changesets/action/version@v2
+        with:
+          script: pnpm run version-packages
+          commit-message: 'chore: release'
+          pr-title: 'chore: release'
+
+  # No pending changesets and the local version is not on npm yet: test and pack it.
+  pack:
+    if: needs.select-mode.outputs.mode == 'publish'
+    needs: select-mode
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      pack-dir-artifact-id: ${{ steps.pack.outputs.pack-dir-artifact-id }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      # `prepare` builds dist/ during install.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - id: pack
+        uses: changesets/action/pack@v2
+        with:
+          publish-plan-artifact-id: ${{ needs.select-mode.outputs.publish-plan-artifact-id }}
+
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the v<version> tag and GitHub release
+      id-token: write # npm trusted publishing; provenance is attached automatically
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # No registry-url: a token in .npmrc would pre-empt OIDC.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: changesets/action/publish@v2
+        with:
+          pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir-artifact-id }}
