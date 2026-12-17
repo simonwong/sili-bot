@@ -1,4 +1,4 @@
-# sili-bot
+# Sili Bot
 
 [![Version](https://img.shields.io/github/package-json/v/simonwong/sili-bot?style=flat&label=version)](https://github.com/simonwong/sili-bot/blob/main/package.json)
 ![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?style=flat)
@@ -7,13 +7,13 @@
 
 [English](README.md) | 简体中文
 
-`sili-bot` 是宿主无关的本地多 Bot 工作区文件规范与零运行时依赖 Node.js CLI。你可以在纯文本文件中一次定义 Bot 职责、有界记忆、隔离脚本、独立密钥与动作护栏，随后直接在 Codex、Claude Code v2.1.277 及以上、Antigravity（`agy`）、T3 Code、Cursor、Grok Build 或 Devin CLI 与 Desktop 中打开运行。
+Sili Bot 是宿主无关的本地多 Bot 工作区文件规范与零运行时依赖 Node.js CLI。你可以在纯文本文件中一次定义 Bot 职责、有界记忆、隔离脚本、独立密钥与动作护栏，随后直接在 Codex、Claude Code v2.1.277 及以上、Antigravity（`agy`）、T3 Code、Cursor、Grok Build 或 Devin CLI 与 Desktop 中打开运行。
 
-## 为什么使用 sili-bot
+## 为什么使用 Sili Bot
 
 把多个本地 Agent 混放在未经规范的目录中，通常会遇到几类问题：规则文件不断膨胀并超出宿主上下文预算，子目录中的 `.git` 阻断根 `AGENTS.md` 向上继承，模板升级覆盖本地修改，主会话排查子目录时发生身份串台，或者 Agent 误读 `.env` 密钥。
 
-`sili-bot` 通过清晰的磁盘文件布局和三条确定性命令解决这些问题：`init`、`update` 和 `doctor`。CLI 同时提供短命令别名 `sili`。
+Sili Bot 通过清晰的磁盘文件布局和三条确定性命令解决这些问题：`init`、`update` 和 `doctor`。CLI 同时提供短命令别名 `sili`。
 
 ### 职责边界
 
@@ -23,11 +23,11 @@
 
 ## 文件所有权模型
 
-`sili-bot` 将工作区文件划分为三层所有权，确保内核升级不会修改用户个人资产。
+Sili Bot 将工作区文件划分为三层所有权，确保内核升级不会修改用户个人资产。
 
 | 层级 | 涉及路径 | 所有者 | `silibot update` 行为 |
 | --- | --- | --- | --- |
-| Tier 1 托管文件 | `AGENTS.md`、`bots/*/AGENTS.md`、`.gitattributes`、`.env.silibot.example`，以及 `.agents/skills/` 和 `.claude/skills/` 中内置的 `silibot-*` 技能 | `sili-bot` CLI | 比对本地、清单基线与上游 LF 归一化 SHA-256 哈希。发现冲突时整批中止，并将差异写入 `.silibot/tmp/`。 |
+| Tier 1 托管文件 | `AGENTS.md`、`bots/*/AGENTS.md`、`.gitattributes`、`.env.silibot.example`，以及 `.agents/skills/` 和 `.claude/skills/` 中内置的 `silibot-*` 技能 | `silibot` CLI | 比对本地、清单基线与上游 LF 归一化 SHA-256 哈希。发现冲突时整批中止，并将差异写入 `.silibot/tmp/`。 |
 | Tier 2 用户资产 | `BOT.md`、`USER.md`、`TOOLS.md`、`MEMORY.md`、`STATUS.md`、`bot.json`、`shared/`、`scripts/`、`memory/`、`data/`、`.env`、`.env.example` | 用户与各 Bot | 仅在 `init` 或 `init --bot` 时生成一次。`silibot update` 永不修改。 |
 | Tier 3 托管段落 | `.gitignore` 中 `# >>> sili-bot managed >>>` 与 `# <<< sili-bot managed <<<` 之间的段落 | 双方共同维护 | 仅更新标记块内部内容，完整保留用户自定义规则。标记损坏时直接中止，不作猜测。 |
 
@@ -51,26 +51,27 @@
 
 ## 安装
 
-切勿直接对个人工作区运行可变的 `main` 分支代码。请锁定精确的 40 位 Git Commit SHA、Release Tag 或 Release Tarball。
+正式版本发布在 npm 上，包名为 [`silibot`](https://www.npmjs.com/package/silibot)。切勿直接对个人工作区运行可变的 `main` 分支代码：请锁定精确的发布版本，并在升级前运行 `silibot update --check`。
 
 ```bash
-# 方式 1：按精确 Commit SHA 全局安装
+# 方式 1：从 npm 全局安装（注册 silibot 与 sili 命令）
+npm install -g silibot@0.1.0
+# 或
+pnpm add -g silibot@0.1.0
+
+# 方式 2：免安装一次性初始化 ./sili-bot
+npx silibot@0.1.0 init
+# 或
+pnpm dlx silibot@0.1.0 init
+
+# 方式 3：按精确 Commit SHA 全局安装
 npm install -g "github:simonwong/sili-bot#<40-char-commit-sha>"
-
-# 方式 2：按发布版 Tag 一次性初始化 ./sili-bot
-npx "github:simonwong/sili-bot#v0.1.0" init
-
-# 方式 3：从 GitHub Release Tarball 全局安装
-npm install -g "https://github.com/simonwong/sili-bot/archive/refs/tags/v0.1.0.tar.gz"
 ```
-
-后续通过作用域 npm 包，例如 `@<scope>/sili-bot@0.1.0` 发布时，同样建议锁定精确版本并在升级前运行 `silibot update --check`。
 
 ### 本地源码安装
 
 ```bash
-npm install
-npm run build
+pnpm install   # 同时通过 prepare 脚本构建 dist/
 npm link   # 注册全局 silibot 与 sili 命令
 ```
 
@@ -257,13 +258,23 @@ npx skills add <owner>/<repo>@<skill-name>
 
 ## 开发与测试
 
+本仓库使用 [pnpm](https://pnpm.io/)（版本由 `package.json` 的 `packageManager` 字段锁定）。
+
 ```bash
-npm install
-npm run typecheck
-npm test
-npm run clean
-npm pack --dry-run
+pnpm install
+pnpm run typecheck
+pnpm test
+pnpm run clean
+pnpm pack --dry-run
 ```
+
+### 发布流程
+
+版本号与 [CHANGELOG.md](CHANGELOG.md) 由 [Changesets](https://github.com/changesets/changesets) 管理。
+
+1. 每个包含用户可感知变更的 PR 都运行 `pnpm changeset`，选择 `patch` / `minor` / `major`，写一行变更摘要，并提交生成的 `.changeset/*.md` 文件。
+2. PR 合入 `main` 后，Release 工作流会创建或更新一个 `chore: release` PR，自动提升 `package.json` 版本并把变更条目写入 `CHANGELOG.md` 顶部。
+3. 合并该 Release PR 后，工作流把新版本发布到 npm，并创建对应的 `v<version>` Git Tag 与 GitHub Release。
 
 版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 

@@ -1,4 +1,4 @@
-# sili-bot
+# Sili Bot
 
 [![Version](https://img.shields.io/github/package-json/v/simonwong/sili-bot?style=flat&label=version)](https://github.com/simonwong/sili-bot/blob/main/package.json)
 ![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?style=flat)
@@ -7,13 +7,13 @@
 
 English | [简体中文](README.zh-CN.md)
 
-`sili-bot` is a runtime-agnostic file specification and zero-dependency Node.js CLI for managing a local multi-bot workspace. Define bot roles, bounded memory, isolated scripts, per-bot credentials, and action guardrails once in plain files, then open the workspace in Codex, Claude Code v2.1.277 or later, Antigravity (`agy`), T3 Code, Cursor, Grok Build, or Devin CLI and Desktop.
+Sili Bot is a runtime-agnostic file specification and zero-dependency Node.js CLI for managing a local multi-bot workspace. Define bot roles, bounded memory, isolated scripts, per-bot credentials, and action guardrails once in plain files, then open the workspace in Codex, Claude Code v2.1.277 or later, Antigravity (`agy`), T3 Code, Cursor, Grok Build, or Devin CLI and Desktop.
 
-## Why sili-bot
+## Why Sili Bot
 
 Running multiple local agents out of one ad-hoc directory breaks down in predictable ways. Rule files grow past host context budgets, nested `.git` directories block upward `AGENTS.md` inheritance, template upgrades overwrite user edits, root sessions adopt sub-bot identities when debugging sub-bot files, and agents accidentally read `.env` secrets.
 
-`sili-bot` solves those failures with plain files on disk and three deterministic CLI commands: `init`, `update`, and `doctor`. The CLI also provides a short `sili` alias.
+Sili Bot solves those failures with plain files on disk and three deterministic CLI commands: `init`, `update`, and `doctor`. The CLI also provides a short `sili` alias.
 
 ### Scope boundaries
 
@@ -23,11 +23,11 @@ Running multiple local agents out of one ad-hoc directory breaks down in predict
 
 ## Ownership model
 
-`sili-bot` splits workspace files into three ownership tiers so upgrades never overwrite personal data.
+Sili Bot splits workspace files into three ownership tiers so upgrades never overwrite personal data.
 
 | Tier | Paths | Owner | `silibot update` behavior |
 | --- | --- | --- | --- |
-| Tier 1 Managed | `AGENTS.md`, `bots/*/AGENTS.md`, `.gitattributes`, `.env.silibot.example`, built-in `silibot-*` skills in `.agents/skills/` and `.claude/skills/` | `sili-bot` CLI | Compares local, manifest base, and upstream LF-normalized SHA-256 hashes. Halts on conflict and writes diffs to `.silibot/tmp/`. |
+| Tier 1 Managed | `AGENTS.md`, `bots/*/AGENTS.md`, `.gitattributes`, `.env.silibot.example`, built-in `silibot-*` skills in `.agents/skills/` and `.claude/skills/` | `silibot` CLI | Compares local, manifest base, and upstream LF-normalized SHA-256 hashes. Halts on conflict and writes diffs to `.silibot/tmp/`. |
 | Tier 2 User-owned | `BOT.md`, `USER.md`, `TOOLS.md`, `MEMORY.md`, `STATUS.md`, `bot.json`, `shared/`, `scripts/`, `memory/`, `data/`, `.env`, `.env.example` | You and your bots | Created once on `init` or `init --bot`. Never modified by `silibot update`. |
 | Tier 3 Managed block | `.gitignore` between `# >>> sili-bot managed >>>` and `# <<< sili-bot managed <<<` | Shared | Updates only lines inside the markers and preserves custom user rules. Halts without guessing if markers are corrupt. |
 
@@ -51,26 +51,27 @@ Global `--force` is rejected across all CLI commands. When a managed file has bo
 
 ## Installation
 
-Never run mutable `main` branch code against a personal workspace. Pin an exact 40-character commit SHA, release tag, or release tarball.
+Releases are published to npm as [`silibot`](https://www.npmjs.com/package/silibot). Never run mutable `main` branch code against a personal workspace: pin an exact released version and run `silibot update --check` before applying upgrades.
 
 ```bash
-# Option 1: Install globally from an exact commit SHA
+# Option 1: Install globally from npm (exposes silibot and sili)
+npm install -g silibot@0.1.0
+# or
+pnpm add -g silibot@0.1.0
+
+# Option 2: Run once without installing to create ./sili-bot
+npx silibot@0.1.0 init
+# or
+pnpm dlx silibot@0.1.0 init
+
+# Option 3: Install globally from an exact commit SHA
 npm install -g "github:simonwong/sili-bot#<40-char-commit-sha>"
-
-# Option 2: Run once from a release tag to create ./sili-bot
-npx "github:simonwong/sili-bot#v0.1.0" init
-
-# Option 3: Install globally from a GitHub release tarball
-npm install -g "https://github.com/simonwong/sili-bot/archive/refs/tags/v0.1.0.tar.gz"
 ```
-
-When scoped npm releases are published under `@<scope>/sili-bot@0.1.0`, pin the exact version and run `silibot update --check` before applying upgrades.
 
 ### Local development install
 
 ```bash
-npm install
-npm run build
+pnpm install   # Also builds dist/ through the prepare script
 npm link   # Exposes global silibot and sili commands
 ```
 
@@ -257,13 +258,23 @@ npx skills add <owner>/<repo>@<skill-name>
 
 ## Development
 
+This repository uses [pnpm](https://pnpm.io/) (version pinned by `packageManager` in `package.json`).
+
 ```bash
-npm install
-npm run typecheck
-npm test
-npm run clean
-npm pack --dry-run
+pnpm install
+pnpm run typecheck
+pnpm test
+pnpm run clean
+pnpm pack --dry-run
 ```
+
+### Releasing
+
+Versions and [CHANGELOG.md](CHANGELOG.md) are managed by [Changesets](https://github.com/changesets/changesets).
+
+1. In every pull request with a user-facing change, run `pnpm changeset`, pick `patch` / `minor` / `major`, write a one-line summary, and commit the generated `.changeset/*.md` file.
+2. After the pull request merges into `main`, the Release workflow opens or updates a `chore: release` pull request that bumps `package.json` and prepends the entries to `CHANGELOG.md`.
+3. Merging the release pull request publishes the new version to npm and creates the matching `v<version>` Git tag and GitHub release.
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
