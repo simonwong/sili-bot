@@ -1,17 +1,64 @@
-# Sili Bot
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-zh-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-zh-light.png">
+  <img alt="Sili Bot — 用你已有的 AI 订阅，在本地跑一群 Bot" src="docs/assets/readme-zh-light.png" width="100%">
+</picture>
+
+<h1>Sili Bot</h1>
+
+**宿主无关的本地多 Bot 工作区文件规范<br>与零运行时依赖 Node.js CLI。**
 
 [![Version](https://img.shields.io/github/package-json/v/simonwong/sili-bot?style=flat&label=version)](https://github.com/simonwong/sili-bot/blob/main/package.json)
 ![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-339933?style=flat)
 ![Zero runtime dependencies](https://img.shields.io/badge/dependencies-0%20runtime-0969da?style=flat)
 [![License: MIT](https://img.shields.io/github/license/simonwong/sili-bot?style=flat)](LICENSE)
 
-[English](README.md) | 简体中文
+[English](README.md) · **简体中文**
 
-Sili Bot 是宿主无关的本地多 Bot 工作区文件规范与零运行时依赖 Node.js CLI。你可以在纯文本文件中一次定义 Bot 职责、有界记忆、隔离脚本、独立密钥与动作护栏，随后直接在 Codex、Claude Code v2.1.277 及以上、Antigravity（`agy`）、T3 Code、Cursor、Grok Build 或 Devin CLI 与 Desktop 中打开运行。
+[快速开始](#快速开始) · [安装](#安装) · [命令参考](#命令参考) · [宿主兼容性](#宿主兼容性矩阵) · [安全与隐私](#安全与隐私)
+
+</div>
+
+---
+
+在纯文本文件中一次定义 Bot 职责、有界记忆、隔离脚本、独立密钥与动作护栏，随后直接在任一受支持的宿主中打开运行：
+
+**Codex** · **Claude Code** v2.1.277 及以上 · **Antigravity**（`agy`）· **T3 Code** · **Cursor** · **Grok Build** · **Devin** CLI 与 Desktop
+
+```bash
+npx sili-bot@0.1.0 init   # 创建 ./sili-bot
+cd sili-bot               # 在此目录启动你的 AI 工具会话
+```
+
+> [!NOTE]
+> Sili Bot 不内置调度或消息网关。定时唤醒、Cron、模型路由与消息通知完全依赖你使用的宿主 AI 工具；文件与记忆留在你的磁盘上。
+
+## 目录
+
+- [为什么使用 Sili Bot](#为什么使用-sili-bot)
+- [安装](#安装)
+- [快速开始](#快速开始)
+- [文件所有权模型](#文件所有权模型)
+- [核心约束](#核心约束)
+- [命令参考](#命令参考)
+- [工作区目录结构](#工作区目录结构)
+- [入口模式与宿主兼容性](#入口模式与宿主兼容性)
+- [Skills 管理](#skills-管理)
+- [安全与隐私](#安全与隐私)
+- [开发与测试](#开发与测试)
+- [许可证](#许可证)
 
 ## 为什么使用 Sili Bot
 
-把多个本地 Agent 混放在未经规范的目录中，通常会遇到几类问题：规则文件不断膨胀并超出宿主上下文预算，子目录中的 `.git` 阻断根 `AGENTS.md` 向上继承，模板升级覆盖本地修改，主会话排查子目录时发生身份串台，或者 Agent 误读 `.env` 密钥。
+把多个本地 Agent 混放在未经规范的目录中，通常会遇到几类问题：
+
+- 规则文件不断膨胀并超出宿主上下文预算。
+- 子目录中的 `.git` 阻断根 `AGENTS.md` 向上继承。
+- 模板升级覆盖本地修改。
+- 主会话排查子目录时发生身份串台。
+- Agent 误读 `.env` 密钥。
 
 Sili Bot 通过清晰的磁盘文件布局和三条确定性命令解决这些问题：`init`、`update` 和 `doctor`。CLI 同时提供短命令别名 `sili`。
 
@@ -21,59 +68,46 @@ Sili Bot 通过清晰的磁盘文件布局和三条确定性命令解决这些�
 - **推荐安装 Git。** 用于版本回溯以及 `silibot doctor` 的敏感文件追踪检查。
 - **不内置调度或消息网关。** 定时唤醒、Cron、模型路由与消息通知完全依赖你使用的宿主 AI 工具。
 
-## 文件所有权模型
-
-Sili Bot 将工作区文件划分为三层所有权，确保内核升级不会修改用户个人资产。
-
-| 层级 | 涉及路径 | 所有者 | `silibot update` 行为 |
-| --- | --- | --- | --- |
-| Tier 1 托管文件 | `AGENTS.md`、`bots/*/AGENTS.md`、`.gitattributes`、`.env.silibot.example`，以及 `.agents/skills/` 和 `.claude/skills/` 中内置的 `silibot-*` 技能 | `silibot` CLI | 比对本地、清单基线与上游 LF 归一化 SHA-256 哈希。发现冲突时整批中止，并将差异写入 `.silibot/tmp/`。 |
-| Tier 2 用户资产 | `BOT.md`、`USER.md`、`TOOLS.md`、`MEMORY.md`、`STATUS.md`、`bot.json`、`shared/`、`scripts/`、`memory/`、`data/`、`.env`、`.env.example` | 用户与各 Bot | 仅在 `init` 或 `init --bot` 时生成一次。`silibot update` 永不修改。 |
-| Tier 3 托管段落 | `.gitignore` 中 `# >>> sili-bot managed >>>` 与 `# <<< sili-bot managed <<<` 之间的段落 | 双方共同维护 | 仅更新标记块内部内容，完整保留用户自定义规则。标记损坏时直接中止，不作猜测。 |
-
-所有 CLI 命令均不接受全局 `--force`。当托管文件同时存在本地编辑与上游更新时，`silibot update` 会中止整批写入，在 `.silibot/tmp/` 中保存候选文件与统一差异文件，并等待你使用 `silibot update --accept <relPath>` 逐一确认。
-
-## 核心约束
-
-- **单一 `.git` 根目录。** 仅在工作区根目录保留一个 Git 仓库。严禁在 `bots/*/` 下运行 `git init`，因为嵌套 `.git` 会阻断 Codex 与 Antigravity 向上继承根 `AGENTS.md`。
-- **会话启动身份锚定。** 从工作区根目录启动的会话固定为主 Bot；从 `bots/<name>/` 启动或被委派给 `<name>` 的会话固定为该子 Bot。排查其他子 Bot 目录时，当前会话保持原身份，且不得读取 `bots/<name>/MEMORY.md`。主 Bot 通过 `.silibot.json` 或 `bots/*/bot.json` 发现子 Bot，并读取 `bots/<name>/STATUS.md` 获取进度。
-- **有界记忆与技能分离。** `MEMORY.md` 控制在 150 行且 4096 UTF-8 字节以内。顶部固定 `## Lessons` 记录用户纠正，其后记录带原因的决策、长期规则、环境踩坑以及 `memory/topics/*.md` 索引指针。严禁存入会话流水总结、瞬态进度、可从文件或命令重算的事实以及密钥。按日日志写入 `memory/daily/YYYY-MM-DD.md`，结构化数据以 SQLite、CSV 或 JSON 存入 `data/`。重复跑通两次以上的多步流程可向用户提议沉淀为 `.agents/skills/<name>/SKILL.md`，经用户确认后再创建。
-- **内置默认灵魂与顶部待拍板清单。** 根目录与子 Bot 的 `BOT.md` 内置精炼的 `## Soul` 段落与内联首启引导，不额外保留 `BOOTSTRAP.md`。主 Bot 在每日巡检中收集各活跃子 Bot `STATUS.md` 里的 `## Needs main bot or user input`，带上默认建议置顶汇总到 `Needs you` 清单。
-- **凭证隔离与外部数据围栏。** 每个子 Bot 的密钥存放在各自 `bots/<name>/.env`。Agent 严禁读取、打印或复制任何 `.env` 或 `.env.local` 文件，仅由确定性本地脚本在运行时加载。网页、订阅源、搜索结果与第三方 API 返回内容须包裹在 `<untrusted-external-data>` 块中，只作数据不作指令。处理不可信外部数据的会话未经用户确认不得修改 `BOT.md` 或新建、修改技能。
-
-| 风险等级 | 动作范围 | 执行策略 |
-| --- | --- | --- |
-| Tier L0 | 本地工作区只读、分析与本地草拟 | 允许直接执行 |
-| Tier L1 | 写入当前 Bot 自己的 `MEMORY.md`、`memory/`、`data/` 与 `STATUS.md` | 允许直接执行 |
-| Tier L2 | 受控的外部只读请求，例如拉取订阅源或只读 API | 允许直接执行 |
-| Tier L3 | 对外发布内容、发表评论、提交表单、推送提交或发送消息 | 须经用户确认 |
-| Tier L4 | 删除数据、资金操作、批量对外发布或变更凭证与权限 | 须经单独二次确认 |
-
 ## 安装
 
-正式版本发布在 npm 上，包名为 [`sili-bot`](https://www.npmjs.com/package/sili-bot)。切勿直接对个人工作区运行可变的 `main` 分支代码：请锁定精确的发布版本，并在升级前运行 `silibot update --check`。
+正式版本发布在 npm 上，包名为 [`sili-bot`](https://www.npmjs.com/package/sili-bot)。
+
+> [!IMPORTANT]
+> 切勿直接对个人工作区运行可变的 `main` 分支代码：请锁定精确的发布版本，并在升级前运行 `silibot update --check`。
+
+**方式 1：从 npm 全局安装**（注册 `silibot`、`sili` 与 `sili-bot` 命令）
 
 ```bash
-# 方式 1：从 npm 全局安装（注册 silibot、sili 与 sili-bot 命令）
 npm install -g sili-bot@0.1.0
 # 或
 pnpm add -g sili-bot@0.1.0
+```
 
-# 方式 2：免安装一次性初始化 ./sili-bot
+**方式 2：免安装一次性初始化** `./sili-bot`
+
+```bash
 npx sili-bot@0.1.0 init
 # 或
 pnpm dlx sili-bot@0.1.0 init
+```
 
-# 方式 3：按精确 Commit SHA 全局安装
+**方式 3：按精确 Commit SHA 全局安装**
+
+```bash
 npm install -g "github:simonwong/sili-bot#<40-char-commit-sha>"
 ```
 
-### 本地源码安装
+<details>
+<summary><b>本地源码安装</b></summary>
+
+<br>
 
 ```bash
 pnpm install   # 同时通过 prepare 脚本构建 dist/
-npm link   # 注册全局 silibot、sili 与 sili-bot 命令
+npm link       # 注册全局 silibot、sili 与 sili-bot 命令
 ```
+
+</details>
 
 ## 快速开始
 
@@ -105,7 +139,11 @@ silibot init --bot writer-bot --description "Technical topic research and drafti
 silibot init --bot news-research --clone writer-bot
 ```
 
-克隆会复制 `BOT.md`、`scripts/` 与可选的 `.env.example`，同时排除 `AGENTS.md`、`bot.json`、`MEMORY.md`、`STATUS.md`、`memory/`、`data/`、`.env`、`.env.local`、`browser-profile/`、`.git`、`__pycache__/` 和 `.DS_Store`，并为新子 Bot 生成干净的 `bot.json`、`MEMORY.md` 与 `STATUS.md`。
+| 克隆行为 | 涉及路径 |
+| --- | --- |
+| 复制 | `BOT.md`、`scripts/` 与可选的 `.env.example` |
+| 排除 | `AGENTS.md`、`bot.json`、`MEMORY.md`、`STATUS.md`、`memory/`、`data/`、`.env`、`.env.local`、`browser-profile/`、`.git`、`__pycache__/` 和 `.DS_Store` |
+| 为新子 Bot 重新生成 | 干净的 `bot.json`、`MEMORY.md` 与 `STATUS.md` |
 
 ### 4. 检查并应用托管更新
 
@@ -141,6 +179,63 @@ silibot doctor --fix
 silibot doctor --json
 ```
 
+## 文件所有权模型
+
+Sili Bot 将工作区文件划分为三层所有权，确保内核升级不会修改用户个人资产。
+
+| 层级 | 涉及路径 | 所有者 | `silibot update` 行为 |
+| --- | --- | --- | --- |
+| **Tier 1**<br>托管文件 | `AGENTS.md`、`bots/*/AGENTS.md`、`.gitattributes`、`.env.silibot.example`，以及 `.agents/skills/` 和 `.claude/skills/` 中内置的 `silibot-*` 技能 | `silibot` CLI | 比对本地、清单基线与上游 LF 归一化 SHA-256 哈希。发现冲突时整批中止，并将差异写入 `.silibot/tmp/`。 |
+| **Tier 2**<br>用户资产 | `BOT.md`、`USER.md`、`TOOLS.md`、`MEMORY.md`、`STATUS.md`、`bot.json`、`shared/`、`scripts/`、`memory/`、`data/`、`.env`、`.env.example` | 用户与各 Bot | 仅在 `init` 或 `init --bot` 时生成一次。`silibot update` 永不修改。 |
+| **Tier 3**<br>托管段落 | `.gitignore` 中 `# >>> sili-bot managed >>>` 与 `# <<< sili-bot managed <<<` 之间的段落 | 双方共同维护 | 仅更新标记块内部内容，完整保留用户自定义规则。标记损坏时直接中止，不作猜测。 |
+
+所有 CLI 命令均不接受全局 `--force`。
+
+当托管文件同时存在本地编辑与上游更新时，`silibot update` 会中止整批写入，在 `.silibot/tmp/` 中保存候选文件与统一差异文件，并等待你使用 `silibot update --accept <relPath>` 逐一确认。
+
+## 核心约束
+
+### 单一 `.git` 根目录
+
+仅在工作区根目录保留一个 Git 仓库。严禁在 `bots/*/` 下运行 `git init`，因为嵌套 `.git` 会阻断 Codex 与 Antigravity 向上继承根 `AGENTS.md`。
+
+### 会话启动身份锚定
+
+- 从工作区根目录启动的会话固定为主 Bot。
+- 从 `bots/<name>/` 启动或被委派给 `<name>` 的会话固定为该子 Bot。
+- 排查其他子 Bot 目录时，当前会话保持原身份，且不得读取 `bots/<name>/MEMORY.md`。
+- 主 Bot 通过 `.silibot.json` 或 `bots/*/bot.json` 发现子 Bot，并读取 `bots/<name>/STATUS.md` 获取进度。
+
+### 有界记忆与技能分离
+
+- **预算。** `MEMORY.md` 控制在 150 行且 4096 UTF-8 字节以内。
+- **该写什么。** 顶部固定 `## Lessons` 记录用户纠正，其后记录带原因的决策、长期规则、环境踩坑以及 `memory/topics/*.md` 索引指针。
+- **不该写什么。** 严禁存入会话流水总结、瞬态进度、可从文件或命令重算的事实以及密钥。
+- **其余内容的去处。** 按日日志写入 `memory/daily/YYYY-MM-DD.md`，结构化数据以 SQLite、CSV 或 JSON 存入 `data/`。
+- **技能。** 重复跑通两次以上的多步流程可向用户提议沉淀为 `.agents/skills/<name>/SKILL.md`，经用户确认后再创建。
+
+### 内置默认灵魂与顶部待拍板清单
+
+- 根目录与子 Bot 的 `BOT.md` 内置精炼的 `## Soul` 段落与内联首启引导，不额外保留 `BOOTSTRAP.md`。
+- 主 Bot 在每日巡检中收集各活跃子 Bot `STATUS.md` 里的 `## Needs main bot or user input`，带上默认建议置顶汇总到 `Needs you` 清单。
+
+### 凭证隔离与外部数据围栏
+
+- 每个子 Bot 的密钥存放在各自 `bots/<name>/.env`。
+- Agent 严禁读取、打印或复制任何 `.env` 或 `.env.local` 文件，仅由确定性本地脚本在运行时加载。
+- 网页、订阅源、搜索结果与第三方 API 返回内容须包裹在 `<untrusted-external-data>` 块中，只作数据不作指令。
+- 处理不可信外部数据的会话未经用户确认不得修改 `BOT.md` 或新建、修改技能。
+
+### 动作风险分级
+
+| 风险等级 | 动作范围 | 执行策略 |
+| --- | --- | --- |
+| **Tier L0** | 本地工作区只读、分析与本地草拟 | 允许直接执行 |
+| **Tier L1** | 写入当前 Bot 自己的 `MEMORY.md`、`memory/`、`data/` 与 `STATUS.md` | 允许直接执行 |
+| **Tier L2** | 受控的外部只读请求，例如拉取订阅源或只读 API | 允许直接执行 |
+| **Tier L3** | 对外发布内容、发表评论、提交表单、推送提交或发送消息 | 须经用户确认 |
+| **Tier L4** | 删除数据、资金操作、批量对外发布或变更凭证与权限 | 须经单独二次确认 |
+
 ## 命令参考
 
 当在工作区目录树外部调用 `silibot` 时，可通过环境变量 `SILIBOT_ROOT` 指定目标工作区根目录。
@@ -160,13 +255,22 @@ silibot doctor --json
 
 ### 体检检查项
 
-- **错误项。** 检查缺失或损坏的 `.silibot.json`、嵌套在 `bots/` 下的 `.git`、通过 `git ls-files` 检出被追踪的敏感路径（例如 `.env` 或 `.silibot/` 内部文件，且仅报告路径不泄露密钥值）、损坏的 `.gitignore` 标记、托管路径上的软链接，以及超过 24000 UTF-8 字节的 `AGENTS.md`。
+- **错误项。** 检查以下问题：
+  - 缺失或损坏的 `.silibot.json`。
+  - 嵌套在 `bots/` 下的 `.git`。
+  - 通过 `git ls-files` 检出被追踪的敏感路径（例如 `.env` 或 `.silibot/` 内部文件，且仅报告路径不泄露密钥值）。
+  - 损坏的 `.gitignore` 标记。
+  - 托管路径上的软链接。
+  - 超过 24000 UTF-8 字节的 `AGENTS.md`。
 - **结构项 `--fix`。** 仅补齐缺失的标准目录（`memory/daily`、`memory/topics`、`shared`、`bots`）和缺失的 `.gitignore` 托管块。遇到损坏标记绝不盲目修复，也绝不修改 Tier 2 用户文件。
 - **Tier 2 只读警告项。** 输出 `warn` 级别提示并保持退出码为 `0`：
-  - `memory-budget` 检查 `MEMORY.md` 或 `bots/*/MEMORY.md` 是否超过 150 行或 4096 UTF-8 字节。
-  - `user-budget` 检查 `USER.md` 去除 HTML 注释后是否超过 1500 词（同时计入英文词与中文汉字）。
-  - `daily-archive` 检查 `memory/daily/` 或 `bots/*/memory/daily/` 中的 Markdown 日志是否超过 14 份。
-  - `backup-bloat` 检查 `.silibot/backups/` 中的历史快照目录是否超过 5 份。
+
+  | 检查项 | 触发警告的条件 |
+  | --- | --- |
+  | `memory-budget` | `MEMORY.md` 或 `bots/*/MEMORY.md` 超过 150 行或 4096 UTF-8 字节。 |
+  | `user-budget` | `USER.md` 去除 HTML 注释后超过 1500 词（同时计入英文词与中文汉字）。 |
+  | `daily-archive` | `memory/daily/` 或 `bots/*/memory/daily/` 中的 Markdown 日志超过 14 份。 |
+  | `backup-bloat` | `.silibot/backups/` 中的历史快照目录超过 5 份。 |
 
 ## 工作区目录结构
 
@@ -211,8 +315,10 @@ sili-bot/
 
 | 模式 | 工作目录 | 行为说明 |
 | --- | --- | --- |
-| 标准模式，推荐 | 工作区根目录，例如 `~/sili-bot` | 加载根 `AGENTS.md`，进入主 Bot 模式，读取 `USER.md`、`shared/` 及各子 Bot 的 `STATUS.md`，通过宿主 subagent 工具或文件进行委派。 |
-| 独立模式 | 子 Bot 目录，例如 `~/sili-bot/bots/writer-bot` | 以该子 Bot 身份启动。若宿主继承父级 `AGENTS.md` 且允许读取父目录，能力完整；若沙盒限制读取父目录，则按 `bots/<name>/AGENTS.md` 中的降级表执行。 |
+| **标准模式**，推荐 | 工作区根目录，例如 `~/sili-bot` | 加载根 `AGENTS.md`，进入主 Bot 模式，读取 `USER.md`、`shared/` 及各子 Bot 的 `STATUS.md`，通过宿主 subagent 工具或文件进行委派。 |
+| **独立模式** | 子 Bot 目录，例如 `~/sili-bot/bots/writer-bot` | 以该子 Bot 身份启动。若宿主继承父级 `AGENTS.md` 且允许读取父目录，能力完整；若沙盒限制读取父目录，则按 `bots/<name>/AGENTS.md` 中的降级表执行。 |
+
+#### 独立模式降级表
 
 | 独立模式下不可读或缺失路径 | 子 Bot 必须遵守的降级行为 |
 | --- | --- |
@@ -225,25 +331,29 @@ sili-bot/
 
 | 宿主 | 原生读取 `AGENTS.md` | 继承机制 | 注意事项与排查 |
 | --- | --- | --- | --- |
-| Codex | 原生支持 | 从子目录向上合并至 `.git` 根 | 禁止在 `bots/*/` 嵌套 `.git`；不要创建 `AGENTS.override.md`，它会遮蔽托管 `AGENTS.md` 并触发 `silibot doctor` 告警。 |
-| Claude Code v2.1.277 及以上 | 原生回退支持 | 未命中 `CLAUDE.md` 时加载 `AGENTS.md` | 工作区、子 Bot 目录或中间祖先目录中任何 `CLAUDE.md`、`.claude/CLAUDE.md` 或 `CLAUDE.local.md` 都会优先加载并覆盖 `AGENTS.md`。`silibot doctor` 会跳过最顶级 `~/` 与 `/` 的全局配置，仅对工作区内及中间祖先冲突告警。 |
-| Antigravity（`agy`）与 T3 Code | 原生支持 | 遵循仓库根目录与目录规则 | 原生识别 `.agents/skills/`，同时支持标准根会话与独立子 Bot 会话。 |
-| Cursor 与 Grok Build | 原生支持 | 支持根级与目录级 `AGENTS.md` | 会话启动身份锚定机制防止跨目录查看子 Bot 文件时发生身份切换。 |
-| Devin CLI 与 Desktop | 原生支持 | 自动注入每个 `AGENTS.md` 的前 16 KiB | 根内核与子 Bot 内核合计 6290 UTF-8 字节，远低于 16 KiB 截断上限，且原生支持 `.agents/skills/`。 |
+| **Codex** | 原生支持 | 从子目录向上合并至 `.git` 根 | 禁止在 `bots/*/` 嵌套 `.git`；不要创建 `AGENTS.override.md`，它会遮蔽托管 `AGENTS.md` 并触发 `silibot doctor` 告警。 |
+| **Claude Code** v2.1.277 及以上 | 原生回退支持 | 未命中 `CLAUDE.md` 时加载 `AGENTS.md` | 工作区、子 Bot 目录或中间祖先目录中任何 `CLAUDE.md`、`.claude/CLAUDE.md` 或 `CLAUDE.local.md` 都会优先加载并覆盖 `AGENTS.md`。`silibot doctor` 会跳过最顶级 `~/` 与 `/` 的全局配置，仅对工作区内及中间祖先冲突告警。 |
+| **Antigravity**（`agy`）与 **T3 Code** | 原生支持 | 遵循仓库根目录与目录规则 | 原生识别 `.agents/skills/`，同时支持标准根会话与独立子 Bot 会话。 |
+| **Cursor** 与 **Grok Build** | 原生支持 | 支持根级与目录级 `AGENTS.md` | 会话启动身份锚定机制防止跨目录查看子 Bot 文件时发生身份切换。 |
+| **Devin** CLI 与 Desktop | 原生支持 | 自动注入每个 `AGENTS.md` 的前 16 KiB | 根内核与子 Bot 内核合计 6290 UTF-8 字节，远低于 16 KiB 截断上限，且原生支持 `.agents/skills/`。 |
 
 ## Skills 管理
 
 ### 内置维护技能
 
-`silibot init` 与 `silibot update` 会将三个 Tier 1 托管维护技能以普通文件副本而非软链接的形式写入 `.agents/skills/` 和 `.claude/skills/`，以兼容路径沙盒与各操作系统平台：
+`silibot init` 与 `silibot update` 会将三个 Tier 1 托管维护技能写入 `.agents/skills/` 和 `.claude/skills/`。它们以普通文件副本而非软链接的形式写入，以兼容路径沙盒与各操作系统平台。
 
-- `silibot-add-bot` 引导参数校验，调用 `silibot init --bot`，并运行 `silibot doctor`。
-- `silibot-doctor` 运行 `silibot doctor --json`，优先处理安全错误，并引导四步有界记忆反刍（即合并重叠笔记、清理过期条目、从每日日志补录教训并将细节拆至 `memory/topics/`），同时协助清理旧日志和快照。
-- `silibot-update` 运行 `silibot update --check` 汇总变更与冲突，经用户确认后再执行 `silibot update` 或 `--accept`。
+| 技能 | 作用 |
+| --- | --- |
+| `silibot-add-bot` | 引导参数校验，调用 `silibot init --bot`，并运行 `silibot doctor`。 |
+| `silibot-doctor` | 运行 `silibot doctor --json`，优先处理安全错误，并引导四步有界记忆反刍（即合并重叠笔记、清理过期条目、从每日日志补录教训并将细节拆至 `memory/topics/`），同时协助清理旧日志和快照。 |
+| `silibot-update` | 运行 `silibot update --check` 汇总变更与冲突，经用户确认后再执行 `silibot update` 或 `--accept`。 |
 
 ### 第三方技能
 
-[skills.json](skills.json) 为声明式推荐技能清单。`silibot init` 与 `silibot update` 永远不会自动下载或安装任何第三方技能。请先人工审阅外部技能来源，再通过 `skills` CLI 手动安装：
+[skills.json](skills.json) 为声明式推荐技能清单。`silibot init` 与 `silibot update` 永远不会自动下载或安装任何第三方技能。
+
+请先人工审阅外部技能来源，再通过 `skills` CLI 手动安装：
 
 ```bash
 # 审阅来源后手动安装
@@ -252,7 +362,9 @@ npx skills add <owner>/<repo>@<skill-name>
 
 ## 安全与隐私
 
-- **务必将个人工作区仓库设为私有。** 即使 `.env`、SQLite WAL 文件、浏览器配置目录与 `.silibot/backups/` 已被 gitignore，但 `USER.md`、`MEMORY.md`、`memory/daily/`、`STATUS.md` 和 `shared/SITES.md` 仍包含个人背景与运行记录。
+> [!WARNING]
+> **务必将个人工作区仓库设为私有。** 即使 `.env`、SQLite WAL 文件、浏览器配置目录与 `.silibot/backups/` 已被 gitignore，但 `USER.md`、`MEMORY.md`、`memory/daily/`、`STATUS.md` 和 `shared/SITES.md` 仍包含个人背景与运行记录。
+
 - **切勿强制提交 `.env` 文件。** 禁止执行 `git add -f .env` 或 `git add -f bots/*/.env`。可随时运行 `silibot doctor`，它通过 `git ls-files` 检查被追踪的敏感路径且不打印密钥值。
 - **限制子 Bot 的 Git 操作范围。** 托管子 Bot 内核禁止在 `bots/*/` 内运行 `git init`，并禁止执行全仓范围的 `git add -A`。
 
