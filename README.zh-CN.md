@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-zh-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-zh-light.png">
-  <img alt="Sili Bot — 用你已有的 AI 订阅，在本地跑一群 Bot" src="docs/assets/readme-zh-light.png" width="100%">
+  <img alt="Sili Bot: 用你已有的 AI 订阅，在本地跑一群 Bot" src="docs/assets/readme-zh-light.png" width="100%">
 </picture>
 
 <h1>Sili Bot</h1>

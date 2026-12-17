@@ -3,7 +3,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-en-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme-en-light.png">
-  <img alt="Sili Bot — Run a team of bots locally on AI tools you already pay for" src="docs/assets/readme-en-light.png" width="100%">
+  <img alt="Sili Bot: Run a team of bots locally on AI tools you already pay for" src="docs/assets/readme-en-light.png" width="100%">
 </picture>
 
 <h1>Sili Bot</h1>
