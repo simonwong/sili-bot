@@ -466,6 +466,7 @@ export class Workspace {
 
   /**
    * Atomically write `content` (string or Buffer) to `relPath`, rejecting symlinks and directories.
+   * Without an explicit `mode`, a file that already exists keeps its own.
    */
   writeAtomic(
     relPath: string,
@@ -482,6 +483,7 @@ export class Workspace {
       if (existingStat.isDirectory()) {
         throw new SilibotError('EISDIR', `Refusing to overwrite directory with file: ${relPath}`);
       }
+      mode ??= existingStat.mode & 0o777;
     } catch (err: unknown) {
       if (getErrorCode(err) !== 'ENOENT') {
         throw err;

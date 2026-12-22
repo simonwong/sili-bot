@@ -176,7 +176,7 @@ silibot update --recover
 silibot archive writer-bot
 ```
 
-归档不会删除任何内容，原 Bot ID 可以重新使用。如果目录已被手动删除，命令只清理登记信息。宿主中的定时任务与外部账号需要手动检查，命令会列出提醒。
+归档不会删除任何内容，原 Bot ID 可以重新使用。Git 会忽略归档目录，避免误提交其中的私密文件；此前已提交的文件仍保留在 Git 历史中。如果目录已被手动删除，命令只清理登记信息。宿主中的定时任务与外部账号需要手动检查，命令会列出提醒。
 
 ### 6. 运行工作区体检
 
@@ -305,7 +305,7 @@ Sili Bot 将工作区文件划分为三层所有权，确保内核升级不会�
 sili-bot/
 ├── .git/                         # 唯一 Git 根（严禁在 bots/*/ 下嵌套 .git）
 ├── .silibot.json                 # 工作区清单（schemaVersion, kitVersion, managed, bots）
-├── .silibot/                     # 本地元数据：backups/、tmp/、lock（已 gitignore）与 archive/
+├── .silibot/                     # 本地元数据：archive/、backups/、tmp/、lock（已 gitignore）
 ├── .gitignore                    # Tier 3：包含 sili-bot 托管块与用户自定义规则
 ├── .gitattributes                # Tier 1：统一 LF 换行符
 ├── .env.silibot.example          # Tier 1：根环境变量模板

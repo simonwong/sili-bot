@@ -4,7 +4,7 @@
 
 Safer clones, updates, and unattended runs, plus a way to archive bots.
 
-- **New `silibot archive <bot-id>`**: moves a bot to `.silibot/archive/` and unregisters it without deleting anything. Also cleans up a bot whose directory was removed by hand.
+- **New `silibot archive <bot-id>`**: moves a bot to `.silibot/archive/` and unregisters it without deleting anything. Git ignores the archive. Also cleans up a bot whose directory was removed by hand.
 - **Clones copy an allowlist**: only `BOT.md`, `.env.example`, `scripts/`, and skills. Files with known credential names, such as `.env.production`, `credentials.json`, or `.npmrc`, are no longer copied, `scripts/data/` no longer goes missing, and the command lists what it left behind. Copied files keep their mode. A failed `init --bot` leaves no partial directory.
 - **New `silibot update --keep <relPath>`**: keeps your version of a managed file and settles the conflict until upstream changes again. `--accept` now also resets a locally edited file when upstream did not change, and unknown paths are errors.
 - **Older CLIs refuse to touch newer workspaces**, based on `kitVersion`. This includes `update --recover` and `doctor --fix`.

@@ -698,6 +698,7 @@ test('runDiagnostics seam checks injected git leaks, homeDir ceiling, and --fix 
       baseSha256: rootAgents.sha256,
     };
     addBot(ws, manifest, { botId: 'alpha-bot', source: { kind: 'blank' } });
+    ws.removeFile('.gitignore');
     ws.writeManifest(manifest);
 
     writeText(path.join(root, 'CLAUDE.md'), '# Outside homeDir\n');

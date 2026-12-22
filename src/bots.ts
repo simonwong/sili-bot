@@ -13,7 +13,7 @@ import {
   getErrorMessage,
 } from './constants.js';
 import { isPlainObject, isSafeRelativeManifestKey } from './manifest.js';
-import { getBlankBotDir, readManagedTemplate } from './templates.js';
+import { getBlankBotDir, readGitignoreBlock, readManagedTemplate } from './templates.js';
 import { applyPlaceholders, normalizeText, parseJsonUnknown } from './text.js';
 import type {
   AddBotOptions,
@@ -199,13 +199,16 @@ function writeBlankTemplateFile(
 
 /**
  * Move a bot directory and save the manifest that goes with it, moving it back if saving fails.
+ * Refreshes `.gitignore` first: a workspace from an older version may lack rules that keep the
+ * credentials of a new or archived bot out of Git.
  */
 function moveDirAndWriteManifest(
   workspace: Workspace,
   manifest: Manifest,
   fromAbsDir: string,
   toAbsDir: string,
-): void {
+): boolean {
+  const gitignoreRefreshed = workspace.syncGitignore(readGitignoreBlock()) !== 'skipped';
   fs.renameSync(fromAbsDir, toAbsDir);
   try {
     workspace.writeManifest(manifest);
@@ -213,6 +216,7 @@ function moveDirAndWriteManifest(
     fs.renameSync(toAbsDir, fromAbsDir);
     throw err;
   }
+  return gitignoreRefreshed;
 }
 
 /**
@@ -321,6 +325,7 @@ export function addBot(
   const managedAgentsRel = `${botRelDir}/AGENTS.md`;
   const stagedFiles: string[] = [];
   let notCopied: string[] = [];
+  let gitignoreRefreshed = false;
 
   try {
     workspace.writeAtomic(`${stageRelDir}/AGENTS.md`, subAgents.content);
@@ -388,7 +393,12 @@ export function addBot(
       createdAt: new Date().toISOString(),
       ...(cloneId !== null ? { clonedFrom: cloneId } : {}),
     };
-    moveDirAndWriteManifest(workspace, manifest, stageAbsDir, workspace.resolveSafe(botRelDir));
+    gitignoreRefreshed = moveDirAndWriteManifest(
+      workspace,
+      manifest,
+      stageAbsDir,
+      workspace.resolveSafe(botRelDir),
+    );
   } catch (err: unknown) {
     delete manifest.managed[managedAgentsRel];
     delete manifest.bots[botId];
@@ -403,6 +413,7 @@ export function addBot(
     managedAgentsRel,
     createdFiles: stagedFiles.map((rel) => `${botRelDir}${rel.slice(stageRelDir.length)}`),
     notCopied,
+    gitignoreRefreshed,
   };
 }
 
@@ -434,7 +445,7 @@ export function archiveBot(workspace: Workspace, manifest: Manifest, botId: stri
 
   if (!onDisk) {
     workspace.writeManifest(manifest);
-    return { archiveDirRel: null };
+    return { archiveDirRel: null, gitignoreRefreshed: false };
   }
 
   if (!workspace.stat(botRelDir).isDirectory()) {
@@ -442,11 +453,11 @@ export function archiveBot(workspace: Workspace, manifest: Manifest, botId: stri
   }
   workspace.ensureDir(ARCHIVE_DIR_REL);
   const archiveDirRel = `${ARCHIVE_DIR_REL}/${botId}-${makeOpId()}`;
-  moveDirAndWriteManifest(
+  const gitignoreRefreshed = moveDirAndWriteManifest(
     workspace,
     manifest,
     workspace.resolveSafe(botRelDir),
     workspace.resolveSafe(archiveDirRel),
   );
-  return { archiveDirRel };
+  return { archiveDirRel, gitignoreRefreshed };
 }

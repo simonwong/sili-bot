@@ -176,7 +176,7 @@ silibot update --recover
 silibot archive writer-bot
 ```
 
-Nothing is deleted, and the bot ID becomes free again. If the directory is already gone, the command only cleans up the registration. Schedules in your host and external accounts need a manual check, and the command lists them as a reminder.
+Nothing is deleted, and the bot ID becomes free again. Git ignores the archive so that private files in it are never committed by accident; files you had already committed also stay in the Git history. If the directory is already gone, the command only cleans up the registration. Schedules in your host and external accounts need a manual check, and the command lists them as a reminder.
 
 ### 6. Run workspace diagnostics
 
@@ -305,7 +305,7 @@ Set `SILIBOT_ROOT` in your environment to target a workspace when invoking `sili
 sili-bot/
 ├── .git/                         # Single Git root (never nest .git inside bots/*/)
 ├── .silibot.json                 # Workspace manifest (schemaVersion, kitVersion, managed, bots)
-├── .silibot/                     # Local metadata: backups/, tmp/, lock (gitignored) and archive/
+├── .silibot/                     # Local metadata: archive/, backups/, tmp/, lock (gitignored)
 ├── .gitignore                    # Tier 3: sili-bot managed block plus custom user rules
 ├── .gitattributes                # Tier 1: enforces LF line endings
 ├── .env.silibot.example          # Tier 1: root environment template

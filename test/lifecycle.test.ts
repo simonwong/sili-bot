@@ -234,11 +234,12 @@ test('archive and init --bot refresh ignore rules from an older version first', 
     const res = runCli(['archive', 'old-bot'], { cwd: target });
     assert.match(res.stdout, /Refreshed the managed block/);
     assert.match(readText(path.join(target, '.gitignore')), /^mine\n/);
-    const untracked = runGit(['ls-files', '-o', '--exclude-standard'], { cwd: target }).stdout;
-    assert.match(untracked, /\.silibot\/archive\/old-bot/);
-    assert.doesNotMatch(untracked, /token\.txt/);
+    assert.doesNotMatch(runGit(['ls-files', '-o', '--exclude-standard'], { cwd: target }).stdout, /\.silibot\/archive/);
 
     writeText(path.join(target, '.gitignore'), outdated);
+    assert.equal(runCli(['archive', 'missing'], { cwd: target }).status, 1);
+    assert.equal(runCli(['init', '--bot', 'x', '--clone', 'missing'], { cwd: target }).status, 1);
+    assert.equal(readText(path.join(target, '.gitignore')), outdated, 'a failed command changes nothing');
     addBot(target, 'new-bot');
     assert.match(readText(path.join(target, '.gitignore')), /secrets\//);
   });
@@ -437,6 +438,31 @@ test('recovery keeps a manifest that changed since, except for the baselines of 
   });
 });
 
+test('recovery treats whitespace edits as edits, and keeps file modes and unknown manifest fields', () => {
+  withWorkspace((target) => {
+    const { oldAgents } = interruptUpdate(target);
+    const agents = path.join(target, 'AGENTS.md');
+    const doctorSkill = path.join(target, '.agents/skills/silibot-doctor/SKILL.md');
+    const journalFile = path.join(target, JOURNAL);
+    const journal = JSON.parse(readText(journalFile)) as { backupDir: string; targets: unknown[] };
+    const edited = `${readText(doctorSkill)}\n\n`;
+    writeText(path.join(target, journal.backupDir, '.agents/skills/silibot-doctor/SKILL.md'), readText(doctorSkill));
+    writeText(doctorSkill, edited);
+    journal.targets.push({ relPath: '.agents/skills/silibot-doctor/SKILL.md', existedBefore: true });
+    writeJson(journalFile, journal);
+    fs.chmodSync(agents, 0o600);
+    const manifestFile = path.join(target, '.silibot.json');
+    writeJson(manifestFile, { ...readManifestFile(manifestFile), custom: { mine: true } });
+
+    const res = runCli(['update', '--recover'], { cwd: target });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(readText(doctorSkill), edited);
+    assert.equal(readText(agents), oldAgents);
+    assert.equal(fs.statSync(agents).mode & 0o777, 0o600);
+    assert.match(readText(manifestFile), /"mine": true/);
+  });
+});
+
 test('recovery refuses a workspace that a newer CLI has updated since', () => {
   withWorkspace((target) => {
     interruptUpdate(target);
@@ -447,6 +473,9 @@ test('recovery refuses a workspace that a newer CLI has updated since', () => {
       assert.equal(res.status, 1);
       assert.match(res.stderr, /v999\.0\.0/);
     }
+    // Still refused when the manifest is newer and also damaged.
+    setManifest(target, (m) => { Object.assign(m, { bots: [] }); });
+    assert.match(runCli(['update', '--recover'], { cwd: target }).stderr, /v999\.0\.0/);
     assert.equal(readText(path.join(target, 'AGENTS.md')), before);
     assert.equal(exists(path.join(target, JOURNAL)), true);
   });

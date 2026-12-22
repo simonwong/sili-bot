@@ -146,7 +146,10 @@ export function parseManifest(rawText: unknown): Manifest {
  * Return why this CLI must not write to the instance, or `null` when it may.
  * An older CLI would silently replace newer managed files with older templates.
  */
-export function describeNewerInstance(manifest: Manifest, cliVersion: string = getKitVersion()): string | null {
+export function describeNewerInstance(
+  manifest: Pick<Manifest, 'kitVersion'>,
+  cliVersion: string = getKitVersion(),
+): string | null {
   const order = compareVersions(cliVersion, manifest.kitVersion);
   if (order === null || order >= 0) {
     return null;
@@ -157,7 +160,7 @@ export function describeNewerInstance(manifest: Manifest, cliVersion: string = g
 /**
  * Throw `NEWER_INSTANCE` when the instance was written by a newer kit than this CLI.
  */
-export function assertCliNotOlder(manifest: Manifest): void {
+export function assertCliNotOlder(manifest: Pick<Manifest, 'kitVersion'>): void {
   const reason = describeNewerInstance(manifest);
   if (reason) {
     throw new SilibotError('NEWER_INSTANCE', reason);

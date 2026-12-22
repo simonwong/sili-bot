@@ -182,9 +182,7 @@ async function runInitBot({
       workspace.assertNoPendingUpdate();
       const manifest = workspace.readManifest();
       assertCliNotOlder(manifest);
-      // The new bot's kernel relies on rules that a workspace from an older version may lack.
-      const gitignoreStatus = workspace.syncGitignore(readGitignoreBlock());
-      return { ...addBot(workspace, manifest, { botId, source, description }), gitignoreStatus };
+      return addBot(workspace, manifest, { botId, source, description });
     });
 
     const modeLabel = result.mode === 'clone' ? `cloned from '${clone}'` : 'blank scaffold';
@@ -192,7 +190,7 @@ async function runInitBot({
     stdout.write(`Created bot '${result.botId}' (${modeLabel}) at bots/${result.botId}/\n`);
     stdout.write(`  Managed kernel: ${result.managedAgentsRel}\n`);
     stdout.write(`  Files created:  ${result.createdFiles.length}\n`);
-    if (result.gitignoreStatus !== 'skipped') {
+    if (result.gitignoreRefreshed) {
       stdout.write('  Refreshed the managed block in .gitignore.\n');
     }
     if (result.notCopied.length > 0) {

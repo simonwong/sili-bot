@@ -134,11 +134,13 @@ export interface AddBotResult {
   createdFiles: string[];
   /** Source paths a clone deliberately left behind, relative to the source bot directory. */
   notCopied: string[];
+  gitignoreRefreshed: boolean;
 }
 
 export interface ArchiveBotResult {
   /** Archive location, or `null` when the bot directory was already gone and only its registration was removed. */
   archiveDirRel: string | null;
+  gitignoreRefreshed: boolean;
 }
 
 export type ManagedUpdateAction =
@@ -260,7 +262,7 @@ export interface ApplyUpdateResult {
 export interface RecoveryTarget {
   relPath: SafeRelPath;
   existedBefore: boolean;
-  /** Hash the update wrote (`null` if it removed the file); `undefined` for journals from v0.1.0. */
+  /** Hash of the exact bytes the update wrote (`null` if it removed the file); `undefined` for journals from v0.1.0. */
   newSha?: string | null;
 }
 

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -55,6 +56,11 @@ import {
   makeOpId,
   toPosixRel,
 } from './workspace.js';
+
+/** Exact hash for recovery. `sha256Text` ignores line endings, which may be all that someone edited. */
+function sha256Bytes(content: string | Buffer): string {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
 
 interface EntryEvalOutcome {
   blockingError?: string;
@@ -623,7 +629,7 @@ export function applyUpdatePlan(
       const backupDestSafe = workspace.resolveSafe(backupDestRel);
       assertSafeInsideRoot(backupDirSafe, backupDestSafe);
       const buf = workspace.readBytes(action.relPath);
-      workspace.writeAtomic(backupDestRel, buf);
+      workspace.writeAtomic(backupDestRel, buf, { mode: workspace.stat(action.relPath).mode & 0o777 });
     }
 
     if (workspace.exists(MANIFEST_FILE) && !workspace.isSymlink(MANIFEST_FILE)) {
@@ -641,12 +647,12 @@ export function applyUpdatePlan(
         ...plan.actions.map((a) => ({
           relPath: a.relPath,
           existedBefore: a.existedBefore,
-          newSha: a.newSha,
+          newSha: a.newContent === null ? null : sha256Bytes(a.newContent),
         })),
         {
           relPath: MANIFEST_FILE,
           existedBefore: true,
-          newSha: sha256Text(serializeManifest(manifest)),
+          newSha: sha256Bytes(serializeManifest(manifest)),
         },
       ],
     };
@@ -928,15 +934,15 @@ function isChangedSinceUpdate(
   if (!workspace.stat(target.relPath).isFile()) {
     return true;
   }
-  const currentSha = workspace.sha256(target.relPath);
-  if (currentSha === target.newSha) {
+  const current = workspace.readBytes(target.relPath);
+  if (sha256Bytes(current) === target.newSha) {
     return false;
   }
   const backupFileRel = `${backupDirRel}/${target.relPath}`;
   return !(
     target.existedBefore &&
     workspace.exists(backupFileRel) &&
-    workspace.sha256(backupFileRel) === currentSha
+    workspace.readBytes(backupFileRel).equals(current)
   );
 }
 
@@ -950,8 +956,24 @@ function readManifestUnlessCorrupt(workspace: Workspace, relPath: string): Manif
 }
 
 /**
+ * Refuse to recover a newer workspace, even if its manifest is otherwise too damaged to parse.
+ */
+function assertRecoverableVersion(workspace: Workspace): void {
+  readManifestUnlessCorrupt(workspace, MANIFEST_FILE);
+  let raw: unknown;
+  try {
+    raw = parseJsonUnknown(workspace.readText(MANIFEST_FILE));
+  } catch {
+    return;
+  }
+  if (isPlainObject(raw) && typeof raw.kitVersion === 'string') {
+    assertCliNotOlder({ kitVersion: raw.kitVersion });
+  }
+}
+
+/**
  * Point the baselines of rolled-back files at their restored versions in a manifest that recovery
- * keeps because it changed independently. Everything else in it, such as new bots, stays.
+ * keeps because it changed independently. Everything else in it stays, including unknown fields.
  */
 function rollBackBaselines(
   workspace: Workspace,
@@ -959,20 +981,21 @@ function rollBackBaselines(
   rolledBack: readonly string[],
 ): void {
   const backupRel = `${backupDirRel}/${MANIFEST_FILE}`;
-  const current = readManifestUnlessCorrupt(workspace, MANIFEST_FILE);
   const backup = workspace.exists(backupRel) ? readManifestUnlessCorrupt(workspace, backupRel) : null;
-  if (!current || !backup) return;
+  if (!backup || !readManifestUnlessCorrupt(workspace, MANIFEST_FILE)) return;
 
-  const before = serializeManifest(current);
+  // The check above passed, so this has the manifest's shape. `parseManifest` would drop unknown fields.
+  const current = parseJsonUnknown(workspace.readText(MANIFEST_FILE)) as Manifest;
+  const before = JSON.stringify(current);
   for (const relPath of rolledBack) {
     const entry = backup.managed[relPath];
     if (entry) {
-      current.managed[relPath] = entry;
+      current.managed[relPath] = { ...current.managed[relPath], ...entry };
     } else {
       delete current.managed[relPath];
     }
   }
-  if (serializeManifest(current) !== before) {
+  if (JSON.stringify(current) !== before) {
     workspace.writeManifest(current);
   }
 }
@@ -989,10 +1012,7 @@ export function recoverUpdate(
     return { kind: 'nothing' };
   }
 
-  const currentManifest = readManifestUnlessCorrupt(workspace, MANIFEST_FILE);
-  if (currentManifest) {
-    assertCliNotOlder(currentManifest);
-  }
+  assertRecoverableVersion(workspace);
 
   const opId = journal.opId;
   const { backupDirSafe, backupDirRel } = resolveValidatedBackupDir(workspace, journal.backupDir);
@@ -1036,7 +1056,11 @@ export function recoverUpdate(
         workspace.stat(backupFileRel).isFile()
       ) {
         const buf = workspace.readBytes(backupFileRel);
-        workspace.writeAtomic(target.relPath, buf);
+        if (!workspace.exists(target.relPath)) {
+          workspace.writeAtomic(target.relPath, buf, { mode: workspace.stat(backupFileRel).mode & 0o777 });
+        } else if (!workspace.readBytes(target.relPath).equals(buf)) {
+          workspace.writeAtomic(target.relPath, buf);
+        }
         restored.push(target.relPath);
       }
     } else if (workspace.exists(target.relPath) && workspace.removeFile(target.relPath)) {

@@ -37,6 +37,7 @@ id_ed25519
 *.pem
 *.p12
 *.pfx
+.silibot/archive/
 .silibot/backups/
 .silibot/tmp/
 .silibot/lock
