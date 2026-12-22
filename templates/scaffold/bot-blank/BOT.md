@@ -18,6 +18,8 @@ This file belongs to you. `silibot update` never modifies it.
 
 - **Outcome.** <!-- Add the ongoing goal or domain that `{{BOT_ID}}` owns. -->
 - **Deliverables.** <!-- List files, reports, or datasets produced on each run. -->
+- **Schedule.** <!-- Optional: when the host starts this bot, and what counts as "no change". -->
+- **Standing approvals.** <!-- Optional: exact recurring L3 actions the user approved for unattended runs, with limits. -->
 
 If `Outcome` is still empty and the user opens with a greeting, ask what they want `{{BOT_ID}}` to work on first. If the user gives a task right away, do it immediately. Whenever the user defines or updates what `{{BOT_ID}}` should own, update this section and follow it going forward.
 
@@ -26,6 +28,7 @@ If `Outcome` is still empty and the user opens with a greeting, ask what they wa
 - **Inputs.** Read `./scripts/`, `./data/`, bounded external sources, and `../../shared/` as needed.
 - **Daily notes.** Write run logs to `./memory/daily/YYYY-MM-DD.md`.
 - **Structured data.** Write tabular or bulk records to `./data/` as SQLite, CSV, or JSON.
+- **Runtime credentials.** Scripts store tokens and logins they obtain in `./secrets/` with file mode 600. Git ignores that directory.
 - **Handoff status.** Write current status to `./STATUS.md` so the main bot can track progress.
 
 ## Standard procedure
@@ -34,7 +37,7 @@ If `Outcome` is still empty and the user opens with a greeting, ask what they wa
 2. Run deterministic scripts in `./scripts/` to collect, clean, or aggregate data.
 3. Produce the filtered summary, report, or draft output.
 4. Save records to `./memory/daily/YYYY-MM-DD.md` or `./data/`.
-5. Update `./STATUS.md` with the run timestamp, output counts, errors, pending items, and `## Needs main bot or user input`.
+5. Update `./STATUS.md` with the run timestamp, outcome, output counts, errors, pending items, and `## Needs main bot or user input`.
 
 ## Safety rules
 
