@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   CLI_BIN,
   INTERNAL_DIR,
   MANIFEST_FILE,
   SilibotError,
+  UPDATE_JOURNAL_REL,
   getErrorCode,
   getErrorMessage,
 } from './constants.js';
@@ -185,11 +187,29 @@ export function makeOpId(): string {
   return `${stamp}-${suffix}`;
 }
 
+const LOCK_REL = `${INTERNAL_DIR}/lock`;
+
+export type LockState =
+  | { kind: 'none' }
+  | { kind: 'live' | 'stale' | 'unknown'; detail: string };
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err: unknown) {
+    // Only ESRCH proves the process is gone; EPERM means it exists but belongs to someone else.
+    return getErrorCode(err) !== 'ESRCH';
+  }
+}
+
 export interface CopyTreeOptions {
   skipNames?: Iterable<string>;
   replacements?: Record<string, string | number | boolean | null | undefined> | null;
   overwrite?: boolean;
   jailSrcToRoot?: boolean;
+  /** Return true to leave a source entry (path relative to `srcAbsDir`) out of the copy. */
+  exclude?: (relFromSrc: string) => boolean;
 }
 
 /**
@@ -231,6 +251,19 @@ export class Workspace {
       if (parent === cur) {
         return null;
       }
+      cur = parent;
+    }
+  }
+
+  /**
+   * Return the workspace root that contains `dir` (excluding `dir` itself), ignoring `SILIBOT_ROOT`.
+   */
+  static findEnclosingRoot(dir: string): string | null {
+    let cur = path.resolve(dir);
+    while (true) {
+      const parent = path.dirname(cur);
+      if (parent === cur) return null;
+      if (existsPath(path.join(parent, MANIFEST_FILE))) return parent;
       cur = parent;
     }
   }
@@ -433,6 +466,7 @@ export class Workspace {
 
   /**
    * Atomically write `content` (string or Buffer) to `relPath`, rejecting symlinks and directories.
+   * Without an explicit `mode`, a file that already exists keeps its own.
    */
   writeAtomic(
     relPath: string,
@@ -449,6 +483,7 @@ export class Workspace {
       if (existingStat.isDirectory()) {
         throw new SilibotError('EISDIR', `Refusing to overwrite directory with file: ${relPath}`);
       }
+      mode ??= existingStat.mode & 0o777;
     } catch (err: unknown) {
       if (getErrorCode(err) !== 'ENOENT') {
         throw err;
@@ -463,9 +498,9 @@ export class Workspace {
 
     try {
       if (Buffer.isBuffer(content)) {
-        fs.writeFileSync(tmpPath, content, { flag: 'wx' });
+        fs.writeFileSync(tmpPath, content, { flag: 'wx', mode: mode ?? 0o666 });
       } else {
-        fs.writeFileSync(tmpPath, String(content), { encoding: 'utf8', flag: 'wx' });
+        fs.writeFileSync(tmpPath, String(content), { encoding: 'utf8', flag: 'wx', mode: mode ?? 0o666 });
       }
       if (mode !== undefined) {
         fs.chmodSync(tmpPath, mode);
@@ -520,16 +555,18 @@ export class Workspace {
   }
 
   /**
-   * Copy a directory tree from `srcAbsDir` into `destRelDir`, preserving executable bits,
+   * Copy a directory tree from `srcAbsDir` into `destRelDir`, preserving executable bits (or, for
+   * jailed sources, the whole file mode),
    * optionally substituting placeholders, skipping symlinks, and optionally jailing source reads.
    */
   copyTree(
     srcAbsDir: string,
     destRelDir: string,
-    { skipNames = [], replacements = null, overwrite = false, jailSrcToRoot = false }: CopyTreeOptions = {},
-  ): { created: string[]; skipped: string[] } {
+    { skipNames = [], replacements = null, overwrite = false, jailSrcToRoot = false, exclude }: CopyTreeOptions = {},
+  ): { created: string[]; skipped: string[]; excluded: string[] } {
     const created: string[] = [];
     const skipped: string[] = [];
+    const excluded: string[] = [];
     const skipSet = skipNames instanceof Set ? skipNames : new Set(skipNames);
     const effectiveSrcDir = jailSrcToRoot ? this.resolveSafe(srcAbsDir) : path.resolve(srcAbsDir);
     const safeDestRoot = this.ensureDir(destRelDir);
@@ -542,7 +579,8 @@ export class Workspace {
           continue;
         }
         const childSrc = path.join(curSrc, entry.name);
-        if (entry.isSymbolicLink() || isSymlinkPath(childSrc)) {
+        if (entry.isSymbolicLink() || isSymlinkPath(childSrc) || exclude?.(relFromSrc)) {
+          excluded.push(relFromSrc);
           continue;
         }
         if (jailSrcToRoot) {
@@ -563,8 +601,9 @@ export class Workspace {
 
           const st = fs.statSync(childSrc);
           const buf = jailSrcToRoot ? this.readBytes(childSrc) : fs.readFileSync(childSrc);
-          const isExec = (st.mode & 0o111) !== 0;
-          const opts = isExec ? { mode: st.mode & 0o777 } : {};
+          // Files from the workspace keep their mode, so a private file never becomes readable to others.
+          const keepMode = jailSrcToRoot || (st.mode & 0o111) !== 0;
+          const opts = keepMode ? { mode: st.mode & 0o777 } : {};
 
           let payload: string | Buffer = buf;
           if (replacements && typeof replacements === 'object' && buf.indexOf(0) === -1) {
@@ -578,7 +617,7 @@ export class Workspace {
     };
 
     walk(effectiveSrcDir, safeDestRoot, '');
-    return { created, skipped };
+    return { created, skipped, excluded };
   }
 
   /**
@@ -646,38 +685,98 @@ export class Workspace {
   }
 
   /**
+   * Inspect `.silibot/lock` without modifying it.
+   */
+  inspectLock(): LockState {
+    let raw: string;
+    try {
+      raw = this.readText(LOCK_REL);
+    } catch (err: unknown) {
+      return getErrorCode(err) === 'ENOENT' ? { kind: 'none' } : { kind: 'unknown', detail: '' };
+    }
+
+    let info: unknown;
+    try {
+      info = parseJsonUnknown(raw);
+    } catch {
+      return { kind: 'unknown', detail: '' };
+    }
+    if (!isPlainObject(info) || typeof info.pid !== 'number' || !Number.isInteger(info.pid) || info.pid <= 0) {
+      return { kind: 'unknown', detail: '' };
+    }
+
+    const createdAt = typeof info.createdAt === 'string' && info.createdAt ? info.createdAt : 'unknown';
+    const detail = ` (pid=${info.pid}, createdAt=${createdAt})`;
+    // A pid only means something on the machine that wrote it, and v0.1.0 locks carry no hostname.
+    if (info.hostname !== os.hostname()) {
+      return { kind: 'unknown', detail };
+    }
+    return { kind: isProcessAlive(info.pid) ? 'live' : 'stale', detail };
+  }
+
+  /**
+   * Remove a lock whose owner process is gone. Age alone is never treated as proof.
+   *
+   * Only the holder of the guard file may remove a stale lock, and it checks again first. Without the
+   * guard, a slow process could remove the fresh lock of one that had already reclaimed the stale one.
+   * If a crash leaves the guard behind, stale locks simply need manual removal again.
+   */
+  #reclaimStaleLock(lockPath: string): void {
+    const guardPath = path.join(this.ensureDir(`${INTERNAL_DIR}/tmp`), 'lock-reclaim');
+    try {
+      fs.closeSync(fs.openSync(guardPath, 'wx'));
+    } catch (err: unknown) {
+      if (getErrorCode(err) === 'EEXIST') return;
+      throw err;
+    }
+    try {
+      if (this.inspectLock().kind === 'stale') {
+        fs.unlinkSync(lockPath);
+      }
+    } finally {
+      fs.unlinkSync(guardPath);
+    }
+  }
+
+  /**
    * Acquire `.silibot/lock` exclusively for the duration of `fn`, always releasing in `finally`.
    */
   async withLock<T>(fn: () => T | Promise<T>): Promise<T> {
-    this.ensureDir(INTERNAL_DIR);
-    const lockPath = this.resolveSafe(path.join(INTERNAL_DIR, 'lock'));
+    // Not `resolveSafe`: it throws ENOENT if the holder releases the lock halfway through the check.
+    // `ensureDir` rejects a symlinked parent, and opening with `wx` never follows a symlinked lock.
+    const lockPath = path.join(this.ensureDir(INTERNAL_DIR), path.basename(LOCK_REL));
+
+    if (this.inspectLock().kind === 'stale') {
+      this.#reclaimStaleLock(lockPath);
+    }
 
     let fd: number;
     try {
       fd = fs.openSync(lockPath, 'wx');
     } catch (err: unknown) {
       if (getErrorCode(err) === 'EEXIST') {
-        let detail = '';
-        try {
-          const raw = fs.readFileSync(lockPath, 'utf8');
-          const info: unknown = parseJsonUnknown(raw);
-          if (isPlainObject(info) && info.pid !== undefined && info.pid !== null) {
-            const createdAt = typeof info.createdAt === 'string' && info.createdAt ? info.createdAt : 'unknown';
-            detail = ` (pid=${String(info.pid)}, createdAt=${createdAt})`;
-          }
-        } catch {
-          // ignore unreadable lock payload
-        }
+        const holder = this.inspectLock();
+        const detail = holder.kind === 'none' ? '' : holder.detail;
         throw new SilibotError(
           'LOCKED',
-          `Workspace is locked by another silibot operation${detail}. If no other process is running, remove ${INTERNAL_DIR}/lock and retry.`,
+          `Workspace is locked by another silibot operation${detail}. If no other process is running, remove ${LOCK_REL} and retry.`,
         );
       }
       throw err;
     }
 
+    const payload =
+      JSON.stringify(
+        {
+          pid: process.pid,
+          hostname: os.hostname(),
+          token: crypto.randomBytes(8).toString('hex'),
+          createdAt: new Date().toISOString(),
+        },
+        null,
+        2,
+      ) + '\n';
     try {
-      const payload = JSON.stringify({ pid: process.pid, createdAt: new Date().toISOString() }, null, 2) + '\n';
       fs.writeFileSync(fd, payload, 'utf8');
     } finally {
       fs.closeSync(fd);
@@ -687,12 +786,27 @@ export class Workspace {
       return await fn();
     } finally {
       try {
-        fs.unlinkSync(lockPath);
+        // Never release a lock that someone else now owns.
+        if (fs.readFileSync(lockPath, 'utf8') === payload) {
+          fs.unlinkSync(lockPath);
+        }
       } catch (err: unknown) {
         if (getErrorCode(err) !== 'ENOENT') {
           throw err;
         }
       }
+    }
+  }
+
+  /**
+   * Throw `PENDING_UPDATE` when an interrupted update still has to be rolled back.
+   */
+  assertNoPendingUpdate(): void {
+    if (this.exists(UPDATE_JOURNAL_REL)) {
+      throw new SilibotError(
+        'PENDING_UPDATE',
+        `Found incomplete update journal at ${UPDATE_JOURNAL_REL}. Run '${CLI_BIN} update --recover' first to restore backed-up files and clear the journal.`,
+      );
     }
   }
 

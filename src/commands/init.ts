@@ -4,6 +4,7 @@ import { addBot, validateBotId } from '../bots.js';
 import {
   CLI_BIN,
   DEFAULT_WORKSPACE_DIR,
+  MANIFEST_FILE,
   REQUIRED_WORKSPACE_DIRS,
   TEMPLATES_DIR,
   TIER1_MANAGED_FILES,
@@ -13,10 +14,10 @@ import {
   getKitVersion,
 } from '../constants.js';
 import { createGitAdapter } from '../git.js';
-import { createEmptyManifest } from '../manifest.js';
+import { assertCliNotOlder, createEmptyManifest } from '../manifest.js';
 import { readGitignoreBlock, readManagedTemplate } from '../templates.js';
 import type { BotSource, CliContext, CliFlags, GitInitResult, WritableStreamLike } from '../types.js';
-import { Workspace, assertSafeInsideRoot } from '../workspace.js';
+import { Workspace, assertSafeInsideRoot, existsPath } from '../workspace.js';
 
 type InitGitStatus = GitInitResult['status'] | 'skipped';
 
@@ -178,10 +179,10 @@ async function runInitBot({
 
   try {
     const result = await workspace.withLock(() => {
+      workspace.assertNoPendingUpdate();
       const manifest = workspace.readManifest();
-      const res = addBot(workspace, manifest, { botId, source, description });
-      workspace.writeManifest(manifest);
-      return res;
+      assertCliNotOlder(manifest);
+      return addBot(workspace, manifest, { botId, source, description });
     });
 
     const modeLabel = result.mode === 'clone' ? `cloned from '${clone}'` : 'blank scaffold';
@@ -189,6 +190,13 @@ async function runInitBot({
     stdout.write(`Created bot '${result.botId}' (${modeLabel}) at bots/${result.botId}/\n`);
     stdout.write(`  Managed kernel: ${result.managedAgentsRel}\n`);
     stdout.write(`  Files created:  ${result.createdFiles.length}\n`);
+    if (result.gitignoreRefreshed) {
+      stdout.write('  Refreshed the managed block in .gitignore.\n');
+    }
+    if (result.notCopied.length > 0) {
+      stdout.write(`  Not copied from '${clone}': ${result.notCopied.join(', ')}\n`);
+      stdout.write('    A clone takes only BOT.md, .env.example, scripts/, and skills, without files whose names mark them as credentials.\n');
+    }
     stdout.write('\nNext steps:\n');
     stdout.write(
       `  1. Start a session in bots/${result.botId}/ (or delegate to '${result.botId}') and give it its first task, or edit bots/${result.botId}/BOT.md directly\n`,
@@ -226,9 +234,22 @@ async function runInitWorkspace({
     return 1;
   }
 
+  const targetDir = path.resolve(cwd, args[0] || DEFAULT_WORKSPACE_DIR);
+  if (!existsPath(path.join(targetDir, MANIFEST_FILE))) {
+    const enclosingRoot = Workspace.findEnclosingRoot(targetDir);
+    if (enclosingRoot) {
+      stderr.write(
+        `Error: '${targetDir}' is inside the existing workspace '${enclosingRoot}'; workspaces cannot be nested.\n` +
+          `  To add a bot:              ${CLI_BIN} init --bot <bot-id>\n` +
+          `  To repair that workspace:  ${CLI_BIN} init "${enclosingRoot}"\n`,
+      );
+      return 1;
+    }
+  }
+
   let workspace: Workspace;
   try {
-    workspace = Workspace.init(path.resolve(cwd, args[0] || DEFAULT_WORKSPACE_DIR));
+    workspace = Workspace.init(targetDir);
   } catch (err: unknown) {
     stderr.write(`Error: ${getErrorMessage(err)}\n`);
     return 1;
@@ -270,9 +291,11 @@ async function runInitWorkspace({
 
   try {
     const outcome = await workspace.withLock(() => {
+      workspace.assertNoPendingUpdate();
       const manifest = workspace.hasManifest()
         ? workspace.readManifest()
         : createEmptyManifest({ kitVersion: getKitVersion() });
+      assertCliNotOlder(manifest);
 
       const created: string[] = [];
       const updated: string[] = [];

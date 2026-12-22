@@ -637,7 +637,11 @@ test('planUpdate seam evaluates 3-way SHAs, newEnvKeys, dirty git targets, and p
 
     assert.deepEqual(plan.upToDate, ['.gitattributes']);
     assert.deepEqual(plan.manifestShaRefreshes, [
-      { relPath: '.gitattributes', newSha: upstreamGitattr.sha256 },
+      {
+        relPath: '.gitattributes',
+        template: 'managed/gitattributes',
+        newSha: upstreamGitattr.sha256,
+      },
     ]);
     assert.equal(plan.conflicts.length, 0);
     assert.deepEqual(plan.missingFiles, [
@@ -694,6 +698,7 @@ test('runDiagnostics seam checks injected git leaks, homeDir ceiling, and --fix 
       baseSha256: rootAgents.sha256,
     };
     addBot(ws, manifest, { botId: 'alpha-bot', source: { kind: 'blank' } });
+    ws.removeFile('.gitignore');
     ws.writeManifest(manifest);
 
     writeText(path.join(root, 'CLAUDE.md'), '# Outside homeDir\n');

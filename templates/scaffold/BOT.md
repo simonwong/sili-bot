@@ -22,6 +22,10 @@ Act as the coordinator for this workspace. Break down requests, summarize daily 
 
 <!-- Add ongoing outcomes and recurring tasks as the user defines them. -->
 
+### Standing approvals
+
+<!-- Optional: exact recurring L3 actions the user approved for unattended runs, with limits. -->
+
 ## Daily review routine
 
 1. Check each active `bots/<name>/STATUS.md`, including `## Needs main bot or user input`, for last run time, outputs, errors, and blockers.

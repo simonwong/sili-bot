@@ -2,7 +2,7 @@
 
 This file belongs to you. Register local scripts and optional MCP servers available in this workspace.
 
-**Security rule.** Never store API keys, tokens, passwords, or private webhook URLs in this file. Store secrets in root `.env` or `bots/<name>/.env` and list only variable names here.
+**Security rule.** Never store API keys, tokens, passwords, or private webhook URLs in this file. Store secrets in root `.env` or `bots/<name>/.env`, let scripts keep credentials they obtain at runtime in `bots/<name>/secrets/`, and list only variable names here.
 
 ## Shared scripts
 

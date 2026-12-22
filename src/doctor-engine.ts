@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parseBotJson } from './bots.js';
 import {
   BACKUP_SNAPSHOT_WARN_COUNT,
+  BOT_MD_MAX_BYTES,
   CLI_BIN,
   CLAUDE_CONFLICT_FILES,
   DAILY_LOG_WARN_COUNT,
@@ -15,12 +16,14 @@ import {
   SENSITIVE_TRACKED_PATTERNS,
   SUB_AGENTS_MAX_BYTES,
   TIER1_MANAGED_FILES,
+  UPDATE_JOURNAL_REL,
   USER_MD_MAX_WORDS,
   getErrorCode,
   getErrorMessage,
   getKitVersion,
 } from './constants.js';
 import { inspectManagedBlock } from './gitignore.js';
+import { describeNewerInstance } from './manifest.js';
 import { readGitignoreBlock } from './templates.js';
 import { countLines, countWords, utf8ByteLength } from './text.js';
 import type {
@@ -144,12 +147,44 @@ function findClaudeConflictFiles(
   return matches;
 }
 
-function checkManifest(manifest: Manifest, addCheck: AddCheckFn): void {
+function checkManifest(
+  manifest: Manifest,
+  newerInstance: string | null,
+  addCheck: AddCheckFn,
+): void {
   addCheck(
     'manifest',
     'ok',
     `Manifest valid (schema v${manifest.schemaVersion}, kit v${manifest.kitVersion}, ${Object.keys(manifest.managed).length} managed, ${Object.keys(manifest.bots).length} bots).`,
   );
+  if (newerInstance) {
+    addCheck('kit-version', 'warn', newerInstance, {
+      hint: `Until then, '${CLI_BIN} doctor --fix' makes no repairs here.`,
+    });
+  }
+}
+
+function checkInterruptedOperations(workspace: Workspace, addCheck: AddCheckFn): void {
+  if (workspace.exists(UPDATE_JOURNAL_REL)) {
+    addCheck('pending-update', 'error', 'An earlier update was interrupted before it finished.', {
+      path: UPDATE_JOURNAL_REL,
+      hint: `Run '${CLI_BIN} update --recover' to roll it back, then update again.`,
+    });
+  }
+
+  // `doctor --fix` holds the lock itself, which shows up here as `live`.
+  const lock = workspace.inspectLock();
+  if (lock.kind === 'stale') {
+    addCheck('lock', 'warn', `Left-over lock from a process that has ended${lock.detail}.`, {
+      path: '.silibot/lock',
+      hint: 'No action needed; the next command that writes removes it.',
+    });
+  } else if (lock.kind === 'unknown') {
+    addCheck('lock', 'warn', `Lock file whose owner cannot be checked from here${lock.detail}.`, {
+      path: '.silibot/lock',
+      hint: 'If no other silibot command is running, delete .silibot/lock.',
+    });
+  }
 }
 
 function checkGitHygiene(workspace: Workspace, git: GitAdapter, addCheck: AddCheckFn): boolean {
@@ -160,6 +195,11 @@ function checkGitHygiene(workspace: Workspace, git: GitAdapter, addCheck: AddChe
     });
   } else {
     addCheck('git-root', 'ok', 'Git root present at instance root.');
+    if (!git.hasHead()) {
+      addCheck('git-commits', 'warn', 'The Git repository has no commits, so nothing here is versioned yet.', {
+        hint: "Check 'git status' for files that should stay private, then make a first commit.",
+      });
+    }
   }
 
   const nestedGitEntries = findNestedGitEntries(workspace.rootDir);
@@ -313,6 +353,25 @@ function checkByteBudgets(
   for (const botName of getSortedSubBotIds(manifest, botDirsOnDisk)) {
     checkFileByteBudget(workspace, `bots/${botName}/AGENTS.md`, SUB_AGENTS_MAX_BYTES, addCheck);
   }
+
+  const botMdPaths = [
+    'BOT.md',
+    ...getSortedSubBotIds(manifest, botDirsOnDisk).map((botId) => `bots/${botId}/BOT.md`),
+  ];
+  for (const relPath of botMdPaths) {
+    const bytes = utf8ByteLength(readRegularTextIfPresent(workspace, relPath) ?? '');
+    if (bytes > BOT_MD_MAX_BYTES) {
+      addCheck(
+        'bot-budget',
+        'warn',
+        `${relPath} is ${bytes} UTF-8 bytes (exceeds recommended budget ${BOT_MD_MAX_BYTES} bytes).`,
+        {
+          path: relPath,
+          hint: 'Move procedures into a skill and reference data into memory/topics/; keep only the role and rules.',
+        },
+      );
+    }
+  }
 }
 
 function checkManagedFilesAndBots(
@@ -410,12 +469,19 @@ function checkManagedFilesAndBots(
       'unregistered-bot',
       'warn',
       `Unregistered directory 'bots/${botName}' found on disk (not tracked in .silibot.json).`,
-      { path: `bots/${botName}` },
+      {
+        path: `bots/${botName}`,
+        hint: `If it is a retired bot, run '${CLI_BIN} archive ${botName}'.`,
+      },
     );
   }
 }
 
-function checkGitignore(workspace: Workspace, fix: boolean, addCheck: AddCheckFn): void {
+function checkGitignore(
+  workspace: Workspace,
+  { fix, newerInstance }: { fix: boolean; newerInstance: boolean },
+  addCheck: AddCheckFn,
+): void {
   if (workspace.isSymlink('.gitignore')) {
     addCheck('gitignore', 'error', "'.gitignore' is a symlink (refusing to modify).", {
       path: '.gitignore',
@@ -446,8 +512,12 @@ function checkGitignore(workspace: Workspace, fix: boolean, addCheck: AddCheckFn
   const blockStatus = inspectManagedBlock(existingGitignore);
   switch (blockStatus.kind) {
     case 'valid':
-      addCheck('gitignore', 'ok', '.gitignore managed block is valid.', { path: '.gitignore' });
-      return;
+      // An older CLI only knows older rules, so it cannot call a newer block outdated.
+      if (newerInstance || workspace.planGitignoreSync(readGitignoreBlock()).kind === 'unchanged') {
+        addCheck('gitignore', 'ok', '.gitignore managed block is up to date.', { path: '.gitignore' });
+        return;
+      }
+      break;
     case 'corrupt':
       addCheck(
         'gitignore',
@@ -468,20 +538,32 @@ function checkGitignore(workspace: Workspace, fix: boolean, addCheck: AddCheckFn
     }
   }
 
+  const isOutdated = blockStatus.kind === 'valid';
   if (!fix) {
-    addCheck('gitignore', 'warn', '.gitignore is missing the sili-bot managed block.', {
-      path: '.gitignore',
-      hint: `Run '${CLI_BIN} doctor --fix' to append it safely.`,
-    });
+    addCheck(
+      'gitignore',
+      'warn',
+      isOutdated
+        ? '.gitignore managed block differs from the rules this version ships.'
+        : '.gitignore is missing the sili-bot managed block.',
+      {
+        path: '.gitignore',
+        hint: `Run '${CLI_BIN} doctor --fix' to ${isOutdated ? 'refresh' : 'append'} it; your own rules outside the block are kept.`,
+      },
+    );
     return;
   }
 
   try {
     workspace.syncGitignore(readGitignoreBlock());
-    addCheck('gitignore', 'ok', 'Appended sili-bot managed block to .gitignore.', {
-      path: '.gitignore',
-      fixed: true,
-    });
+    addCheck(
+      'gitignore',
+      'ok',
+      isOutdated
+        ? 'Refreshed sili-bot managed block in .gitignore.'
+        : 'Appended sili-bot managed block to .gitignore.',
+      { path: '.gitignore', fixed: true },
+    );
   } catch (err: unknown) {
     addCheck('gitignore', 'error', `Failed to repair .gitignore: ${getErrorMessage(err)}`, {
       path: '.gitignore',
@@ -572,6 +654,56 @@ function checkSensitiveTracked(git: GitAdapter, hasRootGit: boolean, addCheck: A
   }
 }
 
+function listFilesRecursively(workspace: Workspace, relDir: string): string[] {
+  const files: string[] = [];
+  for (const entry of listDirEntriesIfPresent(workspace, relDir) ?? []) {
+    const rel = `${relDir}/${entry.name}`;
+    if (entry.isDirectory()) {
+      files.push(...listFilesRecursively(workspace, rel));
+    } else if (entry.isFile()) {
+      files.push(rel);
+    }
+  }
+  return files;
+}
+
+/**
+ * Warn about credential files that other local accounts can read. Looks at file modes only, never contents.
+ */
+function checkSecretPermissions(
+  workspace: Workspace,
+  botDirsOnDisk: readonly string[],
+  addCheck: AddCheckFn,
+): void {
+  // Windows does not report meaningful POSIX modes.
+  if (process.platform === 'win32') return;
+
+  const exposed: string[] = [];
+  for (const prefix of ['', ...botDirsOnDisk.map((botName) => `bots/${botName}/`)]) {
+    const candidates = [
+      `${prefix}.env`,
+      `${prefix}.env.local`,
+      ...listFilesRecursively(workspace, `${prefix}secrets`),
+    ];
+    for (const relPath of candidates) {
+      if (!workspace.exists(relPath) || workspace.isSymlink(relPath)) continue;
+      const stat = workspace.stat(relPath);
+      if (stat.isFile() && (stat.mode & 0o077) !== 0) {
+        exposed.push(relPath);
+      }
+    }
+  }
+
+  if (exposed.length > 0) {
+    addCheck(
+      'secret-permissions',
+      'warn',
+      `Credential file(s) open to other local accounts: ${exposed.join(', ')}.`,
+      { hint: "Run 'chmod 600' on each of them." },
+    );
+  }
+}
+
 function checkBotMetadata(workspace: Workspace, manifest: Manifest, addCheck: AddCheckFn): void {
   for (const botId of Object.keys(manifest.bots).sort()) {
     const botRelDir = `bots/${botId}`;
@@ -595,7 +727,10 @@ function checkBotMetadata(workspace: Workspace, manifest: Manifest, addCheck: Ad
         'bot-metadata',
         'warn',
         `Registered bot '${botId}' directory '${botRelDir}' is missing.`,
-        { path: botRelDir },
+        {
+          path: botRelDir,
+          hint: `Restore it from Git, or run '${CLI_BIN} archive ${botId}' to unregister the bot.`,
+        },
       );
       continue;
     }
@@ -748,7 +883,7 @@ function checkDailyArchives(
         `${relDir} has ${logCount} daily markdown logs (exceeds recommended ${DAILY_LOG_WARN_COUNT}).`,
         {
           path: relDir,
-          hint: 'Distill durable facts into memory/topics/ or MEMORY.md, then archive or prune older daily logs.',
+          hint: `Distill durable facts first, then move older logs into monthly folders such as ${relDir}/2026-01/. Old logs are not loaded, so this is only about tidiness.`,
         },
       );
     }
@@ -802,7 +937,7 @@ export function runDiagnostics(
   workspace: Workspace,
   manifest: Manifest,
   git: GitAdapter,
-  { fix = false, homeDir = os.homedir() }: { fix?: boolean; homeDir?: string } = {},
+  { fix: fixRequested = false, homeDir = os.homedir() }: { fix?: boolean; homeDir?: string } = {},
 ): DoctorReport {
   const checks: DoctorCheck[] = [];
   const addCheck: AddCheckFn = (id, severity, message, extra = {}) => {
@@ -822,15 +957,20 @@ export function runDiagnostics(
   };
 
   const botDirsOnDisk = workspace.listBotDirs();
+  const newerInstance = describeNewerInstance(manifest);
+  // Repairs would write this CLI's older rules into the newer workspace.
+  const fix = fixRequested && newerInstance === null;
 
-  checkManifest(manifest, addCheck);
+  checkManifest(manifest, newerInstance, addCheck);
+  checkInterruptedOperations(workspace, addCheck);
   const hasRootGit = checkGitHygiene(workspace, git, addCheck);
   checkCrossHostConflicts(workspace, botDirsOnDisk, homeDir, addCheck);
   checkByteBudgets(workspace, manifest, botDirsOnDisk, addCheck);
   checkManagedFilesAndBots(workspace, manifest, addCheck);
-  checkGitignore(workspace, fix, addCheck);
+  checkGitignore(workspace, { fix, newerInstance: newerInstance !== null }, addCheck);
   checkRequiredDirs(workspace, fix, addCheck);
   checkSensitiveTracked(git, hasRootGit, addCheck);
+  checkSecretPermissions(workspace, botDirsOnDisk, addCheck);
   checkBotMetadata(workspace, manifest, addCheck);
   checkMemoryBudgets(workspace, manifest, botDirsOnDisk, addCheck);
   checkUserBudget(workspace, addCheck);

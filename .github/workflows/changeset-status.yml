@@ -26,10 +26,10 @@ jobs:
     outputs:
       comment-body: ${{ steps.pr-status.outputs.comment-body }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - id: pr-status
-        uses: changesets/action/pr-status@v2
+        uses: changesets/action/pr-status@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
 
   pr-comment:
     needs: pr-status
@@ -37,6 +37,6 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: changesets/action/pr-comment@v2
+      - uses: changesets/action/pr-comment@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
           body: ${{ needs.pr-status.outputs.comment-body }}

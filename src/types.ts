@@ -24,7 +24,11 @@ export type SilibotErrorCode =
   | 'CLONE_SOURCE_MISSING'
   | 'INVALID_JOURNAL'
   | 'INVALID_BACKUP_DIR'
-  | 'CONCURRENT_MODIFICATION';
+  | 'CONCURRENT_MODIFICATION'
+  | 'NEWER_INSTANCE'
+  | 'PENDING_UPDATE'
+  | 'NESTED_WORKSPACE'
+  | 'BOT_NOT_FOUND';
 
 export interface TemplateFileSpec {
   readonly relPath: string;
@@ -128,6 +132,15 @@ export interface AddBotResult {
   mode: BotSource['kind'];
   managedAgentsRel: string;
   createdFiles: string[];
+  /** Source paths a clone deliberately left behind, relative to the source bot directory. */
+  notCopied: string[];
+  gitignoreRefreshed: boolean;
+}
+
+export interface ArchiveBotResult {
+  /** Archive location, or `null` when the bot directory was already gone and only its registration was removed. */
+  archiveDirRel: string | null;
+  gitignoreRefreshed: boolean;
 }
 
 export type ManagedUpdateAction =
@@ -152,6 +165,18 @@ export type ManagedUpdateAction =
       newSha: Sha256Hex;
       oldContent: string;
       newContent: string;
+      isManagedEntry: true;
+      existedBefore: true;
+    }
+  | {
+      relPath: string;
+      kind: 'retire-managed';
+      template: string;
+      oldSha: Sha256Hex;
+      baseSha: string;
+      newSha: null;
+      oldContent: string;
+      newContent: null;
       isManagedEntry: true;
       existedBefore: true;
     };
@@ -198,6 +223,7 @@ export interface MissingManagedFile {
 
 export interface ManifestShaRefresh {
   relPath: string;
+  template: string;
   newSha: Sha256Hex;
 }
 
@@ -209,6 +235,8 @@ export interface UpdatePlan {
   upToDate: string[];
   keptLocal: string[];
   manifestShaRefreshes: ManifestShaRefresh[];
+  /** Manifest entries to drop without touching any file on disk. */
+  unmanaged: string[];
   blockingErrors: string[];
   warnings: string[];
   newEnvKeys: string[];
@@ -234,6 +262,8 @@ export interface ApplyUpdateResult {
 export interface RecoveryTarget {
   relPath: SafeRelPath;
   existedBefore: boolean;
+  /** Hash of the exact bytes the update wrote (`null` if it removed the file); `undefined` for journals from v0.1.0. */
+  newSha?: string | null;
 }
 
 export interface UpdateJournal {
@@ -251,12 +281,16 @@ export type RecoveryResult =
       opId: string;
       backupDirRel: string;
       targets: RecoveryTarget[];
+      kept: string[];
     }
   | {
       kind: 'recovered';
       opId: string;
+      backupDirRel: string;
       restored: string[];
       removed: string[];
+      /** Files that may have been edited since the interrupted update; their content is not rolled back. */
+      kept: string[];
     };
 
 export type DoctorSeverity = 'ok' | 'warn' | 'error';
@@ -306,6 +340,7 @@ export interface CliFlags {
   clone?: string;
   description?: string;
   accept?: string | string[];
+  keep?: string | string[];
 }
 
 export interface ParsedCliArgs {

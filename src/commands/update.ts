@@ -1,6 +1,6 @@
-import { CLI_BIN, ROOT_ENV_TEMPLATE, getErrorMessage } from '../constants.js';
+import { CLI_BIN, ROOT_ENV_TEMPLATE, UPDATE_JOURNAL_REL, getErrorMessage } from '../constants.js';
 import { createGitAdapter } from '../git.js';
-import { normalizeRelInput } from '../text.js';
+import { assertCliNotOlder } from '../manifest.js';
 import type {
   ApplyUpdateResult,
   CliContext,
@@ -11,23 +11,29 @@ import type {
   WritableStreamLike,
 } from '../types.js';
 import {
-  UPDATE_JOURNAL_REL,
   applyUpdatePlan,
+  planHasChanges,
   planUpdate,
   recoverUpdate,
   writeConflictArtifacts,
 } from '../update-engine.js';
 import { Workspace } from '../workspace.js';
 
-function parseAcceptSet(val: string | string[] | undefined): Set<string> {
-  if (!val) return new Set();
-  const arr = Array.isArray(val) ? val : [val];
-  const out = new Set<string>();
-  for (const item of arr) {
-    const norm = normalizeRelInput(item);
-    if (norm) out.add(norm);
+function toList(val: string | string[] | undefined): string[] {
+  if (val === undefined) return [];
+  return Array.isArray(val) ? val : [val];
+}
+
+function printKeptOnRecovery(
+  { kept, backupDirRel }: { kept: readonly string[]; backupDirRel: string },
+  stdout: WritableStreamLike,
+): void {
+  if (kept.length > 0) {
+    stdout.write(
+      `  Not rolled back, may contain later edits (${kept.length}): ${kept.join(', ')}\n` +
+        `    Versions from before the update, if any, are in ${backupDirRel}/\n`,
+    );
   }
-  return out;
 }
 
 function printRecoveryResult(result: RecoveryResult, stdout: WritableStreamLike): number {
@@ -41,6 +47,7 @@ function printRecoveryResult(result: RecoveryResult, stdout: WritableStreamLike)
       for (const target of result.targets) {
         stdout.write(`  - ${target.existedBefore ? 'restore' : 'remove'}: ${target.relPath}\n`);
       }
+      printKeptOnRecovery(result, stdout);
       return 0;
     case 'recovered':
       stdout.write(`Recovered incomplete update ${result.opId || ''}.\n`);
@@ -52,6 +59,7 @@ function printRecoveryResult(result: RecoveryResult, stdout: WritableStreamLike)
           `  Removed newly-created files (${result.removed.length}): ${result.removed.join(', ')}\n`,
         );
       }
+      printKeptOnRecovery(result, stdout);
       stdout.write(`  Cleared journal: ${UPDATE_JOURNAL_REL}\n`);
       return 0;
     default: {
@@ -89,9 +97,12 @@ function printDryRunPlan(
     stdout.write(`  Conflicts (${plan.conflicts.length}):\n`);
     for (const conflict of plan.conflicts) {
       stdout.write(
-        `    [conflict] ${conflict.relPath} (run '${CLI_BIN} update --accept ${conflict.relPath}' to accept upstream)\n`,
+        `    [conflict] ${conflict.relPath} ('${CLI_BIN} update --accept ${conflict.relPath}' takes upstream, '--keep' keeps yours)\n`,
       );
     }
+  }
+  if (plan.unmanaged.length > 0) {
+    stdout.write(`  No longer managed: ${plan.unmanaged.join(', ')}\n`);
   }
   if (plan.newEnvKeys.length > 0) {
     stdout.write(`  New ENV keys in ${ROOT_ENV_TEMPLATE}: ${plan.newEnvKeys.join(', ')}\n`);
@@ -123,6 +134,9 @@ function printConflictReport(artifacts: ConflictArtifacts, stderr: WritableStrea
     stderr.write(
       `  To accept upstream (with backup): ${CLI_BIN} update --accept ${item.relPath}\n`,
     );
+    stderr.write(
+      `  To keep your version:             ${CLI_BIN} update --keep ${item.relPath}\n`,
+    );
   }
   if (artifacts.items.length > 1) {
     const acceptAllFlags = artifacts.items.map((item) => `--accept ${item.relPath}`).join(' ');
@@ -133,6 +147,9 @@ function printConflictReport(artifacts: ConflictArtifacts, stderr: WritableStrea
 function printCommonNotices(plan: UpdatePlan, stdout: WritableStreamLike): void {
   if (plan.keptLocal.length > 0) {
     stdout.write(`  Local edits preserved: ${plan.keptLocal.join(', ')}\n`);
+  }
+  if (plan.unmanaged.length > 0) {
+    stdout.write(`  No longer managed: ${plan.unmanaged.join(', ')}\n`);
   }
   if (plan.missingFiles.length > 0) {
     stdout.write(
@@ -183,7 +200,7 @@ export async function runUpdate({
 }: CliContext = {}): Promise<number> {
   if (flags.help || flags.h) {
     stdout.write(
-      `Usage: ${CLI_BIN} update [--check | --dry-run] [--accept <relPath>] [--restore-missing] [--recover]\n`,
+      `Usage: ${CLI_BIN} update [--check | --dry-run] [--accept <relPath>] [--keep <relPath>] [--restore-missing] [--recover]\n`,
     );
     return 0;
   }
@@ -198,7 +215,13 @@ export async function runUpdate({
   const dryRun = Boolean(flags.check || flags['dry-run']);
   const recoverMode = Boolean(flags.recover);
   const restoreMissing = Boolean(flags['restore-missing']);
-  const acceptSet = parseAcceptSet(flags.accept);
+  const acceptSet = toList(flags.accept);
+  const keepSet = toList(flags.keep);
+
+  if (recoverMode && (restoreMissing || acceptSet.length > 0 || keepSet.length > 0)) {
+    stderr.write('Error: --recover can only be combined with --check or --dry-run.\n');
+    return 1;
+  }
 
   let workspace: Workspace;
   let initialManifest: Manifest | null = null;
@@ -222,16 +245,12 @@ export async function runUpdate({
       return 1;
     }
     workspace.resolveSafe(UPDATE_JOURNAL_REL);
-    if (workspace.exists(UPDATE_JOURNAL_REL)) {
-      stderr.write(
-        `Error: Found incomplete update journal at ${UPDATE_JOURNAL_REL}. Run '${CLI_BIN} update --recover' first to restore backed-up files and clear the journal.\n`,
-      );
-      return 1;
-    }
+    workspace.assertNoPendingUpdate();
 
     const manifest = dryRun && initialManifest ? initialManifest : workspace.readManifest();
+    assertCliNotOlder(manifest);
     const git = createGitAdapter(workspace.rootDir);
-    const plan = planUpdate(workspace, manifest, git, { acceptSet, restoreMissing });
+    const plan = planUpdate(workspace, manifest, git, { acceptSet, keepSet, restoreMissing });
 
     if (dryRun) {
       return printDryRunPlan(plan, manifest, stdout, stderr);
@@ -250,13 +269,7 @@ export async function runUpdate({
       return 1;
     }
 
-    const needsFileWrites = plan.actions.length > 0;
-    const needsManifestUpdate =
-      plan.actions.some((a) => a.isManagedEntry) ||
-      plan.manifestShaRefreshes.length > 0 ||
-      manifest.kitVersion !== plan.cliVersion;
-
-    if (!needsFileWrites && !needsManifestUpdate) {
+    if (!planHasChanges(plan, manifest)) {
       stdout.write(`sili-bot instance is already up to date (v${plan.cliVersion}).\n`);
       printCommonNotices(plan, stdout);
       return 0;

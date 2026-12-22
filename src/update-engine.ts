@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -7,11 +8,19 @@ import {
   ROOT_ENV_TEMPLATE,
   SilibotError,
   TIER1_MANAGED_FILES,
+  UPDATE_JOURNAL_REL,
   getErrorCode,
   getErrorMessage,
   getKitVersion,
+  shippedTemplateFor,
 } from './constants.js';
-import { isPlainObject, isSafeRelativeManifestKey } from './manifest.js';
+import {
+  assertCliNotOlder,
+  isPlainObject,
+  isSafeRelativeManifestKey,
+  parseManifest,
+  serializeManifest,
+} from './manifest.js';
 import { readGitignoreBlock, readManagedTemplate } from './templates.js';
 import {
   createUnifiedDiff,
@@ -48,7 +57,10 @@ import {
   toPosixRel,
 } from './workspace.js';
 
-export const UPDATE_JOURNAL_REL = '.silibot/tmp/in-progress.json';
+/** Exact hash for recovery. `sha256Text` ignores line endings, which may be all that someone edited. */
+function sha256Bytes(content: string | Buffer): string {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
 
 interface EntryEvalOutcome {
   blockingError?: string;
@@ -58,8 +70,29 @@ interface EntryEvalOutcome {
   upToDate?: string;
   keptLocal?: string;
   manifestShaRefresh?: ManifestShaRefresh | null;
+  unmanaged?: string;
   addedEnvKeys?: string[];
   warning?: string;
+}
+
+interface UpdateSelection {
+  accept: ReadonlySet<string>;
+  keep: ReadonlySet<string>;
+  restoreMissing: boolean;
+}
+
+function describeUnsafeTarget(workspace: Workspace, relPath: string): string | null {
+  try {
+    if (workspace.isSymlink(relPath)) {
+      return `Refusing to update symlink target: '${relPath}'.`;
+    }
+    workspace.resolveSafe(relPath);
+    return null;
+  } catch (err: unknown) {
+    return getErrorCode(err) === 'SYMLINK_FORBIDDEN'
+      ? `Refusing to update symlink target: '${relPath}'.`
+      : `Unsafe managed path '${relPath}': ${getErrorMessage(err)}`;
+  }
 }
 
 function resolveManagedTarget(
@@ -67,19 +100,9 @@ function resolveManagedTarget(
   relPath: string,
   template: string,
 ): { ok: true; content: string; sha256: Sha256Hex } | { ok: false; blockingError: string } {
-  try {
-    if (workspace.isSymlink(relPath)) {
-      return { ok: false, blockingError: `Refusing to update symlink target: '${relPath}'.` };
-    }
-    workspace.resolveSafe(relPath);
-  } catch (err: unknown) {
-    if (getErrorCode(err) === 'SYMLINK_FORBIDDEN') {
-      return { ok: false, blockingError: `Refusing to update symlink target: '${relPath}'.` };
-    }
-    return {
-      ok: false,
-      blockingError: `Unsafe managed path '${relPath}': ${getErrorMessage(err)}`,
-    };
+  const unsafe = describeUnsafeTarget(workspace, relPath);
+  if (unsafe) {
+    return { ok: false, blockingError: unsafe };
   }
 
   try {
@@ -114,12 +137,56 @@ function collectAddedEnvKeys(relPath: string, localNormalized: string, newConten
   return added;
 }
 
+/**
+ * Decide what happens to a manifest entry whose path this kit no longer ships.
+ */
+function evaluateRetiredEntry(
+  workspace: Workspace,
+  relPath: string,
+  template: string,
+  baseSha: string,
+  { accept, keep }: UpdateSelection,
+): EntryEvalOutcome {
+  const unsafe = describeUnsafeTarget(workspace, relPath);
+  if (unsafe) {
+    return { blockingError: unsafe };
+  }
+  if (!workspace.exists(relPath)) {
+    return { unmanaged: relPath };
+  }
+  if (!workspace.stat(relPath).isFile()) {
+    return { blockingError: `Managed path '${relPath}' is not a regular file.` };
+  }
+
+  const rawLocal = workspace.readText(relPath);
+  const localSha = sha256Text(rawLocal);
+  if (keep.has(relPath) || (localSha !== baseSha && !accept.has(relPath))) {
+    return {
+      unmanaged: relPath,
+      warning: `'${relPath}' is no longer shipped by sili-bot. Your copy was kept and is now yours to maintain or delete.`,
+    };
+  }
+  return {
+    action: {
+      relPath,
+      kind: 'retire-managed',
+      template,
+      oldSha: localSha,
+      baseSha,
+      newSha: null,
+      oldContent: rawLocal,
+      newContent: null,
+      isManagedEntry: true,
+      existedBefore: true,
+    },
+  };
+}
+
 function evaluateManagedEntry(
   workspace: Workspace,
   relPath: string,
   meta: ManagedFileEntry,
-  acceptSet: ReadonlySet<string>,
-  restoreMissing: boolean,
+  selection: UpdateSelection,
 ): EntryEvalOutcome {
   if (
     !meta ||
@@ -130,21 +197,28 @@ function evaluateManagedEntry(
     return { blockingError: `Invalid manifest entry for managed file '${relPath}'.` };
   }
 
-  const target = resolveManagedTarget(workspace, relPath, meta.template);
+  const baseSha = meta.baseSha256;
+  // The kit, not the manifest, decides which template belongs to a path, so templates can be renamed.
+  const template = shippedTemplateFor(relPath);
+  if (template === null) {
+    return evaluateRetiredEntry(workspace, relPath, meta.template, baseSha, selection);
+  }
+
+  const target = resolveManagedTarget(workspace, relPath, template);
   if (!target.ok) {
     return { blockingError: target.blockingError };
   }
 
   const { content: newContent, sha256: newSha } = target;
-  const baseSha = meta.baseSha256;
+  const { accept, keep, restoreMissing } = selection;
 
   if (!workspace.exists(relPath)) {
-    if (restoreMissing || acceptSet.has(relPath)) {
+    if (restoreMissing || accept.has(relPath)) {
       return {
         action: {
           relPath,
           kind: 'restore-missing',
-          template: meta.template,
+          template,
           oldSha: null,
           baseSha,
           newSha,
@@ -155,7 +229,7 @@ function evaluateManagedEntry(
         },
       };
     }
-    return { missingFile: { relPath, template: meta.template } };
+    return { missingFile: { relPath, template } };
   }
 
   const st = workspace.stat(relPath);
@@ -170,16 +244,22 @@ function evaluateManagedEntry(
   if (localSha === newSha) {
     return {
       upToDate: relPath,
-      manifestShaRefresh: baseSha !== newSha ? { relPath, newSha } : null,
+      manifestShaRefresh:
+        baseSha !== newSha || meta.template !== template ? { relPath, template, newSha } : null,
     };
   }
 
-  if (localSha === baseSha && newSha !== baseSha) {
+  if (keep.has(relPath)) {
+    // Recording the new upstream hash as the baseline settles this conflict until upstream changes again.
+    return { keptLocal: relPath, manifestShaRefresh: { relPath, template, newSha } };
+  }
+
+  if (localSha === baseSha) {
     return {
       action: {
         relPath,
         kind: 'safe-update',
-        template: meta.template,
+        template,
         oldSha: localSha,
         baseSha,
         newSha,
@@ -192,16 +272,12 @@ function evaluateManagedEntry(
     };
   }
 
-  if (localSha !== baseSha && newSha === baseSha) {
-    return { keptLocal: relPath };
-  }
-
-  if (acceptSet.has(relPath)) {
+  if (accept.has(relPath)) {
     return {
       action: {
         relPath,
         kind: 'accepted-overwrite',
-        template: meta.template,
+        template,
         oldSha: localSha,
         baseSha,
         newSha,
@@ -212,12 +288,16 @@ function evaluateManagedEntry(
       },
       addedEnvKeys: collectAddedEnvKeys(relPath, localNormalized, newContent),
     };
+  }
+
+  if (newSha === baseSha) {
+    return { keptLocal: relPath };
   }
 
   return {
     conflict: {
       relPath,
-      template: meta.template,
+      template,
       oldContent: localNormalized,
       newContent,
     },
@@ -228,7 +308,7 @@ function evaluateNewTier1Entry(
   workspace: Workspace,
   relPath: string,
   template: string,
-  acceptSet: ReadonlySet<string>,
+  { accept, keep }: UpdateSelection,
 ): EntryEvalOutcome {
   const target = resolveManagedTarget(workspace, relPath, template);
   if (!target.ok) {
@@ -263,7 +343,11 @@ function evaluateNewTier1Entry(
   const localNormalized = normalizeText(rawLocal);
   const localSha = sha256Text(localNormalized);
 
-  if (acceptSet.has(relPath)) {
+  if (keep.has(relPath)) {
+    return { keptLocal: relPath, manifestShaRefresh: { relPath, template, newSha } };
+  }
+
+  if (accept.has(relPath)) {
     return {
       action: {
         relPath,
@@ -282,8 +366,52 @@ function evaluateNewTier1Entry(
   }
 
   return {
-    warning: `Existing unmanaged file '${relPath}' was left untouched. Run '${CLI_BIN} update --accept ${relPath}' to adopt the managed template.`,
+    warning: `Existing unmanaged file '${relPath}' was left untouched. Run '${CLI_BIN} update --accept ${relPath}' to adopt the managed template, or '--keep ${relPath}' to keep your version.`,
   };
+}
+
+function normalizePathSet(items: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const item of items) {
+    const norm = normalizeRelInput(item);
+    if (norm) {
+      out.add(norm);
+    }
+  }
+  return out;
+}
+
+/**
+ * Report `--accept` / `--keep` paths that cannot take effect, so that a typo never passes silently.
+ */
+function findSelectionErrors(
+  workspace: Workspace,
+  manifest: Manifest,
+  { accept, keep }: UpdateSelection,
+): string[] {
+  const isKnown = (relPath: string): boolean =>
+    Object.prototype.hasOwnProperty.call(manifest.managed, relPath) ||
+    TIER1_MANAGED_FILES.some((spec) => spec.relPath === relPath);
+
+  const errors: string[] = [];
+  for (const relPath of accept) {
+    if (keep.has(relPath)) {
+      errors.push(`'${relPath}' was passed to both --accept and --keep.`);
+    } else if (!isKnown(relPath)) {
+      errors.push(`--accept '${relPath}': not a file managed by sili-bot.`);
+    }
+  }
+  for (const relPath of keep) {
+    if (accept.has(relPath)) {
+      continue;
+    }
+    if (!isKnown(relPath)) {
+      errors.push(`--keep '${relPath}': not a file managed by sili-bot.`);
+    } else if (!workspace.exists(relPath)) {
+      errors.push(`--keep '${relPath}': the file does not exist, so there is no local version to keep.`);
+    }
+  }
+  return errors;
 }
 
 /**
@@ -293,15 +421,17 @@ export function planUpdate(
   workspace: Workspace,
   manifest: Manifest,
   git: GitAdapter | null | undefined,
-  { acceptSet = new Set<string>(), restoreMissing = false }: { acceptSet?: Iterable<string>; restoreMissing?: boolean } = {},
+  {
+    acceptSet = [],
+    keepSet = [],
+    restoreMissing = false,
+  }: { acceptSet?: Iterable<string>; keepSet?: Iterable<string>; restoreMissing?: boolean } = {},
 ): UpdatePlan {
-  const normalizedAccept = new Set<string>();
-  for (const item of acceptSet) {
-    const norm = normalizeRelInput(item);
-    if (norm) {
-      normalizedAccept.add(norm);
-    }
-  }
+  const selection: UpdateSelection = {
+    accept: normalizePathSet(acceptSet),
+    keep: normalizePathSet(keepSet),
+    restoreMissing,
+  };
 
   const cliVersion = getKitVersion();
   const actions: UpdateAction[] = [];
@@ -310,7 +440,8 @@ export function planUpdate(
   const upToDate: string[] = [];
   const keptLocal: string[] = [];
   const manifestShaRefreshes: ManifestShaRefresh[] = [];
-  const blockingErrors: string[] = [];
+  const unmanaged: string[] = [];
+  const blockingErrors: string[] = findSelectionErrors(workspace, manifest, selection);
   const warnings: string[] = [];
   const newEnvKeys: string[] = [];
 
@@ -322,23 +453,20 @@ export function planUpdate(
     if (outcome.upToDate) upToDate.push(outcome.upToDate);
     if (outcome.keptLocal) keptLocal.push(outcome.keptLocal);
     if (outcome.manifestShaRefresh) manifestShaRefreshes.push(outcome.manifestShaRefresh);
+    if (outcome.unmanaged) unmanaged.push(outcome.unmanaged);
     if (outcome.addedEnvKeys?.length) newEnvKeys.push(...outcome.addedEnvKeys);
     if (outcome.warning) warnings.push(outcome.warning);
   };
 
   for (const [relPath, meta] of Object.entries(manifest.managed)) {
-    recordOutcome(
-      evaluateManagedEntry(workspace, relPath, meta, normalizedAccept, restoreMissing),
-    );
+    recordOutcome(evaluateManagedEntry(workspace, relPath, meta, selection));
   }
 
   for (const spec of TIER1_MANAGED_FILES) {
     if (Object.prototype.hasOwnProperty.call(manifest.managed, spec.relPath)) {
       continue;
     }
-    recordOutcome(
-      evaluateNewTier1Entry(workspace, spec.relPath, spec.template, normalizedAccept),
-    );
+    recordOutcome(evaluateNewTier1Entry(workspace, spec.relPath, spec.template, selection));
   }
 
   for (const botName of workspace.listUnregisteredBotDirs(manifest)) {
@@ -399,7 +527,7 @@ export function planUpdate(
   const pathsToWrite = actions.map((a) => a.relPath);
   const dirtyTargets = git ? git.getDirtyFiles(pathsToWrite) : [];
   for (const item of dirtyTargets) {
-    if (!normalizedAccept.has(item.relPath)) {
+    if (!selection.accept.has(item.relPath)) {
       warnings.push(
         `Targeted file '${item.relPath}' has uncommitted Git changes (${item.code.trim()}); a backup will be saved in .silibot/backups/ before updating.`,
       );
@@ -414,6 +542,7 @@ export function planUpdate(
     upToDate,
     keptLocal,
     manifestShaRefreshes,
+    unmanaged,
     blockingErrors,
     warnings,
     newEnvKeys,
@@ -459,6 +588,18 @@ export function writeConflictArtifacts(
 }
 
 /**
+ * Return true when applying `plan` would change any workspace file or the manifest.
+ */
+export function planHasChanges(plan: UpdatePlan, manifest: Manifest): boolean {
+  return (
+    plan.actions.length > 0 ||
+    plan.manifestShaRefreshes.length > 0 ||
+    plan.unmanaged.length > 0 ||
+    manifest.kitVersion !== plan.cliVersion
+  );
+}
+
+/**
  * Execute an update plan with pre-write backups, recovery journaling, and manifest updates.
  */
 export function applyUpdatePlan(
@@ -466,15 +607,12 @@ export function applyUpdatePlan(
   manifest: Manifest,
   plan: UpdatePlan,
 ): ApplyUpdateResult {
-  const needsFileWrites = plan.actions.length > 0;
-  const needsManifestUpdate =
-    plan.actions.some((a) => a.isManagedEntry) ||
-    plan.manifestShaRefreshes.length > 0 ||
-    manifest.kitVersion !== plan.cliVersion;
-
-  if (!needsFileWrites && !needsManifestUpdate) {
+  if (!planHasChanges(plan, manifest)) {
     return { backupDirRel: null, cliVersion: plan.cliVersion };
   }
+  const needsFileWrites = plan.actions.length > 0;
+  // Settled before any write, so that the journal can record exactly what will be written.
+  applyPlanToManifest(manifest, plan);
 
   let backupDirRel: string | null = null;
   if (needsFileWrites) {
@@ -491,7 +629,7 @@ export function applyUpdatePlan(
       const backupDestSafe = workspace.resolveSafe(backupDestRel);
       assertSafeInsideRoot(backupDirSafe, backupDestSafe);
       const buf = workspace.readBytes(action.relPath);
-      workspace.writeAtomic(backupDestRel, buf);
+      workspace.writeAtomic(backupDestRel, buf, { mode: workspace.stat(action.relPath).mode & 0o777 });
     }
 
     if (workspace.exists(MANIFEST_FILE) && !workspace.isSymlink(MANIFEST_FILE)) {
@@ -505,10 +643,18 @@ export function applyUpdatePlan(
       opId,
       createdAt: new Date().toISOString(),
       backupDir: backupDirRel,
-      targets: plan.actions.map((a) => ({
-        relPath: a.relPath,
-        existedBefore: a.existedBefore,
-      })),
+      targets: [
+        ...plan.actions.map((a) => ({
+          relPath: a.relPath,
+          existedBefore: a.existedBefore,
+          newSha: a.newContent === null ? null : sha256Bytes(a.newContent),
+        })),
+        {
+          relPath: MANIFEST_FILE,
+          existedBefore: true,
+          newSha: sha256Bytes(serializeManifest(manifest)),
+        },
+      ],
     };
     workspace.writeAtomic(UPDATE_JOURNAL_REL, `${JSON.stringify(journal, null, 2)}\n`);
 
@@ -541,43 +687,14 @@ export function applyUpdatePlan(
         );
       }
 
-      workspace.writeAtomic(action.relPath, action.newContent);
-
-      switch (action.kind) {
-        case 'add-managed':
-        case 'restore-missing':
-        case 'safe-update':
-        case 'accepted-overwrite': {
-          const entry = manifest.managed[action.relPath];
-          if (entry) {
-            entry.template = action.template;
-            entry.baseSha256 = action.newSha;
-          } else {
-            manifest.managed[action.relPath] = {
-              template: action.template,
-              baseSha256: action.newSha,
-            };
-          }
-          break;
-        }
-        case 'gitignore-update':
-          break;
-        default: {
-          const _exhaustive: never = action;
-          void _exhaustive;
-        }
+      if (action.kind === 'retire-managed') {
+        workspace.removeFile(action.relPath);
+      } else {
+        workspace.writeAtomic(action.relPath, action.newContent);
       }
     }
   }
 
-  for (const refresh of plan.manifestShaRefreshes) {
-    const entry = manifest.managed[refresh.relPath];
-    if (entry) {
-      entry.baseSha256 = refresh.newSha;
-    }
-  }
-
-  manifest.kitVersion = plan.cliVersion;
   workspace.writeManifest(manifest);
 
   if (needsFileWrites && workspace.exists(UPDATE_JOURNAL_REL)) {
@@ -585,6 +702,32 @@ export function applyUpdatePlan(
   }
 
   return { backupDirRel, cliVersion: plan.cliVersion };
+}
+
+function applyPlanToManifest(manifest: Manifest, plan: UpdatePlan): void {
+  for (const action of plan.actions) {
+    if (action.kind === 'retire-managed') {
+      delete manifest.managed[action.relPath];
+    } else if (action.kind !== 'gitignore-update') {
+      setManagedBaseline(manifest, action.relPath, action.template, action.newSha);
+    }
+  }
+  for (const refresh of plan.manifestShaRefreshes) {
+    setManagedBaseline(manifest, refresh.relPath, refresh.template, refresh.newSha);
+  }
+  for (const relPath of plan.unmanaged) {
+    delete manifest.managed[relPath];
+  }
+  manifest.kitVersion = plan.cliVersion;
+}
+
+function setManagedBaseline(
+  manifest: Manifest,
+  relPath: string,
+  template: string,
+  baseSha256: Sha256Hex,
+): void {
+  manifest.managed[relPath] = { ...manifest.managed[relPath], template, baseSha256 };
 }
 
 function walkFilesRelative(baseDir: string, currentDir: string = baseDir, acc: string[] = []): string[] {
@@ -724,11 +867,15 @@ function parseRecoveryTargets(
     for (const item of rawTargets) {
       let rawRel: unknown;
       let existedBefore = true;
+      let newSha: string | null | undefined;
       if (typeof item === 'string') {
         rawRel = item;
       } else if (isPlainObject(item)) {
         rawRel = item.relPath ?? item.path ?? '';
         existedBefore = item.existedBefore !== false;
+        if (typeof item.newSha === 'string' || item.newSha === null) {
+          newSha = item.newSha;
+        }
       } else {
         throw new SilibotError('INVALID_JOURNAL', 'Invalid target entry in update journal.');
       }
@@ -742,7 +889,7 @@ function parseRecoveryTargets(
       }
       if (!seen.has(relPath)) {
         seen.add(relPath);
-        targets.push({ relPath, existedBefore });
+        targets.push({ relPath, existedBefore, ...(newSha !== undefined ? { newSha } : {}) });
       }
     }
   } else {
@@ -772,6 +919,88 @@ function parseRecoveryTargets(
 }
 
 /**
+ * Return true unless the file at `target` is provably the pre-update version or what the update wrote.
+ * Anything else may be someone's edit, so recovery must not overwrite or delete it. Journals from
+ * v0.1.0 do not record what the update wrote, so there only the pre-update version counts as proof.
+ */
+function isChangedSinceUpdate(
+  workspace: Workspace,
+  target: RecoveryTarget,
+  backupDirRel: string,
+): boolean {
+  if (!workspace.exists(target.relPath)) {
+    return false;
+  }
+  if (!workspace.stat(target.relPath).isFile()) {
+    return true;
+  }
+  const current = workspace.readBytes(target.relPath);
+  if (sha256Bytes(current) === target.newSha) {
+    return false;
+  }
+  const backupFileRel = `${backupDirRel}/${target.relPath}`;
+  return !(
+    target.existedBefore &&
+    workspace.exists(backupFileRel) &&
+    workspace.readBytes(backupFileRel).equals(current)
+  );
+}
+
+function readManifestUnlessCorrupt(workspace: Workspace, relPath: string): Manifest | null {
+  try {
+    return parseManifest(workspace.readText(relPath));
+  } catch (err: unknown) {
+    if (getErrorCode(err) === 'CORRUPT_MANIFEST') return null;
+    throw err;
+  }
+}
+
+/**
+ * Refuse to recover a newer workspace, even if its manifest is otherwise too damaged to parse.
+ */
+function assertRecoverableVersion(workspace: Workspace): void {
+  readManifestUnlessCorrupt(workspace, MANIFEST_FILE);
+  let raw: unknown;
+  try {
+    raw = parseJsonUnknown(workspace.readText(MANIFEST_FILE));
+  } catch {
+    return;
+  }
+  if (isPlainObject(raw) && typeof raw.kitVersion === 'string') {
+    assertCliNotOlder({ kitVersion: raw.kitVersion });
+  }
+}
+
+/**
+ * Point the baselines of rolled-back files at their restored versions in a manifest that recovery
+ * keeps because it changed independently. Everything else in it stays, including unknown fields.
+ */
+function rollBackBaselines(
+  workspace: Workspace,
+  backupDirRel: string,
+  rolledBack: readonly string[],
+): void {
+  const backupRel = `${backupDirRel}/${MANIFEST_FILE}`;
+  const backup = workspace.exists(backupRel) ? readManifestUnlessCorrupt(workspace, backupRel) : null;
+  if (!backup || !readManifestUnlessCorrupt(workspace, MANIFEST_FILE)) return;
+
+  // The check above passed, so this has the manifest's shape. `parseManifest` would drop unknown fields.
+  const current = parseJsonUnknown(workspace.readText(MANIFEST_FILE)) as Manifest;
+  const before = JSON.stringify(current);
+  for (const relPath of rolledBack) {
+    const entry = backup.managed[relPath];
+    if (entry) {
+      current.managed[relPath] = { ...current.managed[relPath], ...entry };
+    } else {
+      delete current.managed[relPath];
+    }
+  }
+  if (JSON.stringify(current) !== before) {
+    workspace.writeManifest(current);
+  }
+}
+
+/**
  * Inspect or execute recovery from an interrupted update recorded in `.silibot/tmp/in-progress.json`.
  */
 export function recoverUpdate(
@@ -783,21 +1012,11 @@ export function recoverUpdate(
     return { kind: 'nothing' };
   }
 
+  assertRecoverableVersion(workspace);
+
   const opId = journal.opId;
   const { backupDirSafe, backupDirRel } = resolveValidatedBackupDir(workspace, journal.backupDir);
   const targets = parseRecoveryTargets(workspace, journal, backupDirSafe, backupDirRel);
-
-  if (dryRun) {
-    return {
-      kind: 'dry-run',
-      opId,
-      backupDirRel,
-      targets,
-    };
-  }
-
-  const restored: string[] = [];
-  const removed: string[] = [];
 
   for (const target of targets) {
     workspace.resolveSafe(target.relPath);
@@ -807,7 +1026,26 @@ export function recoverUpdate(
         `Refusing to recover symlink path '${target.relPath}'.`,
       );
     }
+  }
+  const kept = targets
+    .filter((target) => isChangedSinceUpdate(workspace, target, backupDirRel))
+    .map((target) => target.relPath);
+  const recoverable = targets.filter((target) => !kept.includes(target.relPath));
 
+  if (dryRun) {
+    return {
+      kind: 'dry-run',
+      opId,
+      backupDirRel,
+      targets: recoverable,
+      kept,
+    };
+  }
+
+  const restored: string[] = [];
+  const removed: string[] = [];
+
+  for (const target of recoverable) {
     if (target.existedBefore) {
       const backupFileRel = `${backupDirRel}/${target.relPath}`;
       const backupFileSafe = workspace.resolveSafe(backupFileRel);
@@ -818,7 +1056,11 @@ export function recoverUpdate(
         workspace.stat(backupFileRel).isFile()
       ) {
         const buf = workspace.readBytes(backupFileRel);
-        workspace.writeAtomic(target.relPath, buf);
+        if (!workspace.exists(target.relPath)) {
+          workspace.writeAtomic(target.relPath, buf, { mode: workspace.stat(backupFileRel).mode & 0o777 });
+        } else if (!workspace.readBytes(target.relPath).equals(buf)) {
+          workspace.writeAtomic(target.relPath, buf);
+        }
         restored.push(target.relPath);
       }
     } else if (workspace.exists(target.relPath) && workspace.removeFile(target.relPath)) {
@@ -826,12 +1068,18 @@ export function recoverUpdate(
     }
   }
 
+  if (kept.some((relPath) => relPath === MANIFEST_FILE)) {
+    rollBackBaselines(workspace, backupDirRel, [...restored, ...removed]);
+  }
+
   workspace.removeFile(UPDATE_JOURNAL_REL);
 
   return {
     kind: 'recovered',
     opId,
+    backupDirRel,
     restored,
     removed,
+    kept,
   };
 }

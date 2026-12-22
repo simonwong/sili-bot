@@ -9,6 +9,7 @@ export const DEFAULT_WORKSPACE_DIR = 'sili-bot';
 export const SCHEMA_VERSION = 1;
 export const MANIFEST_FILE = '.silibot.json';
 export const INTERNAL_DIR = '.silibot';
+export const UPDATE_JOURNAL_REL = '.silibot/tmp/in-progress.json';
 
 export const GITIGNORE_START = '# >>> sili-bot managed >>>';
 export const GITIGNORE_END = '# <<< sili-bot managed <<<';
@@ -47,7 +48,8 @@ export const HARD_AGENTS_ERROR_BYTES = 24000;
 export const MEMORY_MAX_LINES = 150;
 export const MEMORY_MAX_BYTES = 4096;
 export const USER_MD_MAX_WORDS = 1500;
-export const DAILY_LOG_WARN_COUNT = 14;
+export const BOT_MD_MAX_BYTES = 16384;
+export const DAILY_LOG_WARN_COUNT = 60;
 export const BACKUP_SNAPSHOT_WARN_COUNT = 5;
 
 export const ROOT_ENV_TEMPLATE = '.env.silibot.example';
@@ -77,12 +79,23 @@ export const CLAUDE_CONFLICT_FILES: readonly string[] = [
   'CLAUDE.local.md',
 ];
 
+/**
+ * Credential file names shared by clone exclusion and `doctor`. Keep `templates/managed/gitignore.block` in step.
+ */
+export const CREDENTIAL_PATH_PATTERNS: readonly RegExp[] = [
+  /(?:^|\/)\.env(?![^/]*\.(?:example|sample|template)$)(?:\.[^/]+)?$/i,
+  /(?:^|\/)secrets(?:\/|$)/i,
+  /(?:^|\/)(?:credentials|client[_-]secret|service[_-]account)(?![^/]*\.(?:example|sample|template)\.json$)[^/]*\.json$/i,
+  /\.local\.json$/i,
+  /(?:^|\/)(?:auth|token|cookies)\.json$/i,
+  /(?:^|\/)id_(?:rsa|ecdsa|ed25519)$/i,
+  /(?:^|\/)\.(?:npmrc|netrc|pypirc|pgpass|git-credentials)$/i,
+  /(?:^|\/)\.(?:aws|docker|gnupg|kube|ssh)(?:\/|$)/i,
+  /\.(?:pem|p12|pfx)$/i,
+];
+
 export const SENSITIVE_TRACKED_PATTERNS: readonly RegExp[] = [
-  /^\.env$/i,
-  /^\.env\.local$/i,
-  /^bots\/[^/]+\/\.env$/i,
-  /^bots\/[^/]+\/\.env\.local$/i,
-  /(?:^|\/)\.env(?:\.local)?$/i,
+  ...CREDENTIAL_PATH_PATTERNS,
   /^\.silibot\/backups(?:\/|$)/i,
   /^\.silibot\/tmp(?:\/|$)/i,
   /^\.silibot\/lock$/i,
@@ -93,12 +106,28 @@ export const SENSITIVE_TRACKED_PATTERNS: readonly RegExp[] = [
   /(?:^|\/)browser-profile(?:\/|$)/i,
 ];
 
+export const SUB_AGENTS_TEMPLATE = 'managed/sub.AGENTS.md';
+
 export const TIER1_MANAGED_FILES: readonly TemplateFileSpec[] = [
   { relPath: 'AGENTS.md', template: 'managed/root.AGENTS.md' },
   { relPath: '.gitattributes', template: 'managed/gitattributes' },
   { relPath: ROOT_ENV_TEMPLATE, template: 'managed/env.silibot.example' },
   ...BUILTIN_SKILL_SPECS,
 ];
+
+const TIER1_TEMPLATE_BY_PATH: ReadonlyMap<string, string> = new Map(
+  TIER1_MANAGED_FILES.map((spec) => [spec.relPath, spec.template]),
+);
+
+/**
+ * Return the template this kit ships for `relPath`, or `null` when the kit does not manage that path.
+ */
+export function shippedTemplateFor(relPath: string): string | null {
+  if (/^bots\/[^/]+\/AGENTS\.md$/.test(relPath)) {
+    return SUB_AGENTS_TEMPLATE;
+  }
+  return TIER1_TEMPLATE_BY_PATH.get(relPath) ?? null;
+}
 
 export const TIER2_SCAFFOLD_FILES: readonly TemplateFileSpec[] = [
   { relPath: 'BOT.md', template: 'scaffold/BOT.md' },

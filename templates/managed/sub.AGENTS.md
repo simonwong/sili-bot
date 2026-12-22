@@ -21,8 +21,8 @@ If the host does not load `../../AGENTS.md` automatically, read `../../AGENTS.md
 
 ## Write scope and handoff
 
-Write only inside this directory, specifically `./MEMORY.md`, `./memory/`, `./data/`, `./STATUS.md`, and `./BOT.md` when the user defines or updates this bot's role. Never modify `../../MEMORY.md` or any `AGENTS.md` file, and never read or print any `.env` file.
+Write only inside this directory, specifically `./MEMORY.md`, `./memory/`, `./data/`, `./scripts/`, `./STATUS.md`, and `./BOT.md` when the user defines or updates this bot's role. Never modify `../../MEMORY.md` or any `AGENTS.md` file, and never read or print any `.env` file or `./secrets/`. Only scripts write `./secrets/`.
 
-Update `./STATUS.md` after every notable run with the timestamp, output counts, pending items, and blockers. The main bot reads `./STATUS.md` instead of `./MEMORY.md`.
+Update `./STATUS.md` after every notable run with the timestamp, outcome, output counts, pending items, and blockers. The main bot reads `./STATUS.md` instead of `./MEMORY.md`.
 
 Never run `git init` inside this directory and never run workspace-wide `git add -A`.
