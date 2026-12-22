@@ -328,18 +328,18 @@ test('28. user-budget strips HTML comments, counts words across CJK and English,
   }
 });
 
-test('30. daily-archive warns when memory/daily or bots/<id>/memory/daily exceeds 14 markdown logs', () => {
+test('30. daily-archive warns when memory/daily or bots/<id>/memory/daily exceeds 60 markdown logs', () => {
   const root = createTempDir();
   try {
     const target = path.join(root, 'daily-check');
     initInstance(target);
     assert.equal(runCli(['init', '--bot', 'alpha-bot'], { cwd: target }).status, 0);
 
-    for (let i = 1; i <= 15; i++) {
-      const day = String(i).padStart(2, '0');
-      writeText(path.join(target, 'memory', 'daily', `2026-12-${day}.md`), `# Log ${day}\n`);
+    for (let i = 0; i < 61; i++) {
+      const day = new Date(Date.UTC(2026, 9, 1 + i)).toISOString().slice(0, 10);
+      writeText(path.join(target, 'memory', 'daily', `${day}.md`), `# Log ${day}\n`);
       writeText(
-        path.join(target, 'bots', 'alpha-bot', 'memory', 'daily', `2026-12-${day}.md`),
+        path.join(target, 'bots', 'alpha-bot', 'memory', 'daily', `${day}.md`),
         `# Bot log ${day}\n`,
       );
     }
@@ -353,7 +353,7 @@ test('30. daily-archive warns when memory/daily or bots/<id>/memory/daily exceed
     assert.ok(warns.some((c) => c.path === 'bots/alpha-bot/memory/daily'));
 
     assert.equal(runCli(['doctor', '--fix'], { cwd: target }).status, 0);
-    assert.equal(fs.readdirSync(path.join(target, 'memory', 'daily')).length, 15);
+    assert.equal(fs.readdirSync(path.join(target, 'memory', 'daily')).length, 61);
   } finally {
     removeDir(root);
   }

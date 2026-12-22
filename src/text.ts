@@ -44,6 +44,44 @@ export function sha256Text(str: string): Sha256Hex {
   return hex;
 }
 
+const SEMVER_REGEX = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/;
+
+/**
+ * Compare two semantic versions by precedence, or return `null` when either one cannot be parsed.
+ */
+export function compareVersions(a: string, b: string): number | null {
+  const ma = SEMVER_REGEX.exec(a.trim());
+  const mb = SEMVER_REGEX.exec(b.trim());
+  if (!ma || !mb) return null;
+
+  for (let i = 1; i <= 3; i++) {
+    const diff = Number(ma[i]) - Number(mb[i]);
+    if (diff !== 0) return Math.sign(diff);
+  }
+
+  const preA = ma[4];
+  const preB = mb[4];
+  if (preA === preB) return 0;
+  if (preA === undefined) return 1;
+  if (preB === undefined) return -1;
+
+  const idsA = preA.split('.');
+  const idsB = preB.split('.');
+  for (let i = 0; i < Math.max(idsA.length, idsB.length); i++) {
+    const x = idsA[i];
+    const y = idsB[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const numX = /^\d+$/.test(x);
+    const numY = /^\d+$/.test(y);
+    if (numX && numY) return Math.sign(Number(x) - Number(y));
+    if (numX !== numY) return numX ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+}
+
 /**
  * Return UTF-8 byte length of a string.
  */

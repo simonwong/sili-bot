@@ -15,6 +15,8 @@ function defaultRunGit(args: string[], cwd: string): GitRunResult {
   const res = spawnSync('git', args, {
     cwd,
     encoding: 'utf8',
+    // Node's 1 MiB default makes `git ls-files` fail on large workspaces and hides tracked secrets.
+    maxBuffer: 256 * 1024 * 1024,
   });
   return {
     status: res.status,

@@ -5,7 +5,7 @@ import {
   getErrorMessage,
   getKitVersion,
 } from './constants.js';
-import { parseJsonUnknown } from './text.js';
+import { compareVersions, parseJsonUnknown } from './text.js';
 import type {
   BotRegistryEntry,
   ManagedFileEntry,
@@ -140,6 +140,28 @@ export function parseManifest(rawText: unknown): Manifest {
     managed,
     bots,
   };
+}
+
+/**
+ * Return why this CLI must not write to the instance, or `null` when it may.
+ * An older CLI would silently replace newer managed files with older templates.
+ */
+export function describeNewerInstance(manifest: Manifest, cliVersion: string = getKitVersion()): string | null {
+  const order = compareVersions(cliVersion, manifest.kitVersion);
+  if (order === null || order >= 0) {
+    return null;
+  }
+  return `This workspace was last updated by sili-bot v${manifest.kitVersion}, but this CLI is v${cliVersion}. Refusing to downgrade managed files; install sili-bot v${manifest.kitVersion} or later.`;
+}
+
+/**
+ * Throw `NEWER_INSTANCE` when the instance was written by a newer kit than this CLI.
+ */
+export function assertCliNotOlder(manifest: Manifest): void {
+  const reason = describeNewerInstance(manifest);
+  if (reason) {
+    throw new SilibotError('NEWER_INSTANCE', reason);
+  }
 }
 
 /**

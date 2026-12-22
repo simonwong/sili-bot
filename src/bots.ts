@@ -3,23 +3,27 @@ import path from 'node:path';
 import {
   BOT_ID_REGEX,
   BOT_REQUIRED_SUBDIRS,
+  CREDENTIAL_PATH_PATTERNS,
+  INTERNAL_DIR,
   MANIFEST_FILE,
+  SUB_AGENTS_TEMPLATE,
   SilibotError,
   WINDOWS_RESERVED_NAMES,
   getErrorMessage,
 } from './constants.js';
-import { isPlainObject } from './manifest.js';
+import { isPlainObject, isSafeRelativeManifestKey } from './manifest.js';
 import { getBlankBotDir, readManagedTemplate } from './templates.js';
 import { applyPlaceholders, normalizeText, parseJsonUnknown } from './text.js';
 import type {
   AddBotOptions,
   AddBotResult,
+  ArchiveBotResult,
   BotId,
   BotIdValidationResult,
   BotJson,
   Manifest,
 } from './types.js';
-import { Workspace, existsPath, isSymlinkPath } from './workspace.js';
+import { Workspace, existsPath, isSymlinkPath, makeOpId } from './workspace.js';
 
 export { BOT_ID_REGEX, WINDOWS_RESERVED_NAMES };
 
@@ -31,20 +35,47 @@ export const RESERVED_BOT_IDS: ReadonlySet<string> = new Set([
   'all',
 ]);
 
-const CLONE_SKIP_NAMES: ReadonlySet<string> = new Set([
+/** Everything a clone may take from its source. Any other path stays behind, whatever it is called. */
+const CLONE_INCLUDE_PATHS: readonly string[] = [
+  'BOT.md',
+  '.env.example',
+  'scripts',
+  '.agents/skills',
+  '.claude/skills',
+];
+
+const CLONE_JUNK_NAMES: ReadonlySet<string> = new Set([
+  '.git',
+  '.DS_Store',
+  'node_modules',
+  '__pycache__',
+  '.venv',
+  'browser-profile',
+]);
+
+/** Paths every clone starts fresh on purpose, so leaving them behind is not worth reporting. */
+const CLONE_FRESH_PATHS: ReadonlySet<string> = new Set([
   'AGENTS.md',
   'bot.json',
   'MEMORY.md',
   'STATUS.md',
   'memory',
   'data',
-  '.env',
-  '.env.local',
-  'browser-profile',
-  '.git',
-  '__pycache__',
-  '.DS_Store',
 ]);
+
+const ARCHIVE_DIR_REL = `${INTERNAL_DIR}/archive`;
+
+function isExcludedFromClone(relPath: string): boolean {
+  const reachable = CLONE_INCLUDE_PATHS.some(
+    (allowed) =>
+      relPath === allowed || relPath.startsWith(`${allowed}/`) || allowed.startsWith(`${relPath}/`),
+  );
+  return (
+    !reachable ||
+    CLONE_JUNK_NAMES.has(path.posix.basename(relPath)) ||
+    CREDENTIAL_PATH_PATTERNS.some((pattern) => pattern.test(relPath))
+  );
+}
 
 /**
  * Validate a candidate bot identifier against format, path-safety, OS, and sili-bot reserved rules.
@@ -153,12 +184,11 @@ function writeBlankTemplateFile(
   botRelDir: string,
   filename: string,
   replacements: Record<string, string>,
-  { overwrite = false }: { overwrite?: boolean } = {},
 ): string | null {
   const srcPath = path.join(blankDir, filename);
   const destRel = `${botRelDir}/${filename}`;
   if (!existsPath(srcPath)) return null;
-  if (!overwrite && workspace.exists(destRel)) return null;
+  if (workspace.exists(destRel)) return null;
   const raw = fs.readFileSync(srcPath, 'utf8');
   const rendered = normalizeText(applyPlaceholders(raw, replacements));
   workspace.writeAtomic(destRel, rendered);
@@ -262,75 +292,83 @@ export function addBot(
     }
   }
 
-  workspace.ensureDir(botRelDir);
+  // Build the bot in a staging directory so that a failure never leaves a half-made `bots/<id>`.
+  const stageRelDir = `${INTERNAL_DIR}/tmp/new-bot-${makeOpId()}`;
+  const stageAbsDir = workspace.ensureDir(stageRelDir);
 
-  const subAgents = readManagedTemplate('managed/sub.AGENTS.md');
+  const subAgents = readManagedTemplate(SUB_AGENTS_TEMPLATE);
   const managedAgentsRel = `${botRelDir}/AGENTS.md`;
-  workspace.writeAtomic(managedAgentsRel, subAgents.content);
+  const stagedFiles: string[] = [];
+  let notCopied: string[] = [];
+
+  try {
+    workspace.writeAtomic(`${stageRelDir}/AGENTS.md`, subAgents.content);
+    stagedFiles.push(`${stageRelDir}/AGENTS.md`);
+
+    let botJsonObj: BotJson;
+    if (cloneId !== null && sourceBotAbsDir !== null) {
+      const finalDesc =
+        description ||
+        (sourceBotJson?.description ? sourceBotJson.description : `Cloned from ${cloneId}`);
+      const replacements = { BOT_ID: botId, BOT_DESCRIPTION: finalDesc };
+
+      const copyRes = workspace.copyTree(sourceBotAbsDir, stageRelDir, {
+        exclude: isExcludedFromClone,
+        jailSrcToRoot: true,
+      });
+      stagedFiles.push(...copyRes.created);
+      notCopied = copyRes.excluded
+        .filter(
+          (rel) => !CLONE_FRESH_PATHS.has(rel) && !CLONE_JUNK_NAMES.has(path.posix.basename(rel)),
+        )
+        .sort();
+
+      for (const filename of ['MEMORY.md', 'STATUS.md', 'BOT.md', '.env.example']) {
+        const written = writeBlankTemplateFile(workspace, blankDir, stageRelDir, filename, replacements);
+        if (written) stagedFiles.push(written);
+      }
+
+      botJsonObj = {
+        id: botId,
+        description: finalDesc,
+        clonedFrom: cloneId,
+        requiredEnv: sourceBotJson?.requiredEnv ?? [],
+      };
+    } else {
+      const finalDesc = description || `${botId} bot`;
+      const replacements = { BOT_ID: botId, BOT_DESCRIPTION: finalDesc };
+
+      const copyRes = workspace.copyTree(blankDir, stageRelDir, {
+        skipNames: ['AGENTS.md', 'bot.json'],
+        replacements,
+      });
+      stagedFiles.push(...copyRes.created);
+
+      botJsonObj = {
+        id: botId,
+        description: finalDesc,
+        requiredEnv: templateBotJson?.requiredEnv ?? [],
+      };
+    }
+
+    workspace.writeAtomic(`${stageRelDir}/bot.json`, `${JSON.stringify(botJsonObj, null, 2)}\n`);
+    stagedFiles.push(`${stageRelDir}/bot.json`);
+
+    for (const subDir of BOT_REQUIRED_SUBDIRS) {
+      workspace.ensureDir(`${stageRelDir}/${subDir}`);
+    }
+
+    workspace.ensureDir(botsRelDir);
+    fs.renameSync(stageAbsDir, workspace.resolveSafe(botRelDir));
+  } catch (err: unknown) {
+    fs.rmSync(stageAbsDir, { recursive: true, force: true });
+    throw err;
+  }
+
   manifest.managed[managedAgentsRel] = {
-    template: 'managed/sub.AGENTS.md',
+    template: SUB_AGENTS_TEMPLATE,
     baseSha256: subAgents.sha256,
   };
-
-  const createdFiles: string[] = [managedAgentsRel];
-  let botJsonObj: BotJson;
-
-  if (cloneId !== null && sourceBotAbsDir !== null) {
-    const finalDesc =
-      description ||
-      (sourceBotJson?.description ? sourceBotJson.description : `Cloned from ${cloneId}`);
-    const replacements = { BOT_ID: botId, BOT_DESCRIPTION: finalDesc };
-
-    const copyRes = workspace.copyTree(sourceBotAbsDir, botRelDir, {
-      skipNames: CLONE_SKIP_NAMES,
-      jailSrcToRoot: true,
-    });
-    createdFiles.push(...copyRes.created);
-
-    for (const freshFile of ['MEMORY.md', 'STATUS.md']) {
-      const written = writeBlankTemplateFile(workspace, blankDir, botRelDir, freshFile, replacements, {
-        overwrite: true,
-      });
-      if (written) createdFiles.push(written);
-    }
-    for (const fallbackFile of ['BOT.md', '.env.example']) {
-      const written = writeBlankTemplateFile(workspace, blankDir, botRelDir, fallbackFile, replacements, {
-        overwrite: false,
-      });
-      if (written) createdFiles.push(written);
-    }
-
-    botJsonObj = {
-      id: botId,
-      description: finalDesc,
-      clonedFrom: cloneId,
-      requiredEnv: sourceBotJson?.requiredEnv ?? [],
-    };
-  } else {
-    const finalDesc = description || `${botId} bot`;
-    const replacements = { BOT_ID: botId, BOT_DESCRIPTION: finalDesc };
-
-    const copyRes = workspace.copyTree(blankDir, botRelDir, {
-      skipNames: ['AGENTS.md', 'bot.json'],
-      replacements,
-    });
-    createdFiles.push(...copyRes.created);
-
-    botJsonObj = {
-      id: botId,
-      description: finalDesc,
-      requiredEnv: templateBotJson?.requiredEnv ?? [],
-    };
-  }
-
-  const botJsonRel = `${botRelDir}/bot.json`;
-  workspace.writeAtomic(botJsonRel, `${JSON.stringify(botJsonObj, null, 2)}\n`);
-  createdFiles.push(botJsonRel);
-
-  for (const subDir of BOT_REQUIRED_SUBDIRS) {
-    workspace.ensureDir(`${botRelDir}/${subDir}`);
-  }
-
   manifest.bots[botId] = {
     createdAt: new Date().toISOString(),
     ...(cloneId !== null ? { clonedFrom: cloneId } : {}),
@@ -341,6 +379,44 @@ export function addBot(
     botDir: workspace.resolveSafe(botRelDir),
     mode,
     managedAgentsRel,
-    createdFiles,
+    createdFiles: stagedFiles.map((rel) => `${botRelDir}${rel.slice(stageRelDir.length)}`),
+    notCopied,
   };
+}
+
+/**
+ * Move `bots/<botId>/` under `.silibot/archive/` and drop its manifest entries. Nothing is deleted.
+ * Also cleans up the registration of a bot whose directory was already removed by hand.
+ */
+export function archiveBot(workspace: Workspace, manifest: Manifest, botId: string): ArchiveBotResult {
+  if (!isSafeRelativeManifestKey(botId) || botId.includes('/') || botId.startsWith('.')) {
+    throw new SilibotError('INVALID_BOT_ID', `Invalid bot ID: '${botId}'`);
+  }
+
+  const botRelDir = `bots/${botId}`;
+  const registered = Object.prototype.hasOwnProperty.call(manifest.bots, botId);
+  // Compare against real directory names: `exists` would match a wrong-case ID on macOS and Windows.
+  const onDisk = workspace.listBotDirs().includes(botId);
+  if (!registered && !onDisk) {
+    throw new SilibotError('BOT_NOT_FOUND', `No bot '${botId}' in ${MANIFEST_FILE} or on disk.`);
+  }
+
+  let archiveDirRel: string | null = null;
+  if (onDisk) {
+    if (workspace.isSymlink(botRelDir)) {
+      throw new SilibotError('SYMLINK_FORBIDDEN', `Refusing to archive symlink: ${botRelDir}`);
+    }
+    workspace.ensureDir(ARCHIVE_DIR_REL);
+    archiveDirRel = `${ARCHIVE_DIR_REL}/${botId}-${makeOpId()}`;
+    fs.renameSync(workspace.resolveSafe(botRelDir), workspace.resolveSafe(archiveDirRel));
+  }
+
+  delete manifest.bots[botId];
+  for (const relPath of Object.keys(manifest.managed)) {
+    if (relPath.startsWith(`${botRelDir}/`)) {
+      delete manifest.managed[relPath];
+    }
+  }
+
+  return { archiveDirRel };
 }
