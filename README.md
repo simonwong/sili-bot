@@ -28,7 +28,7 @@ Define bot roles, bounded memory, isolated scripts, per-bot credentials, and act
 **Codex** · **Claude Code** v2.1.277 or later · **Antigravity** (`agy`) · **T3 Code** · **Cursor** · **Grok Build** · **Devin** CLI and Desktop
 
 ```bash
-npx sili-bot@0.1.0 init   # Creates ./sili-bot
+npx sili-bot@0.2.0 init   # Creates ./sili-bot
 cd sili-bot               # Start a session in your AI tool here
 ```
 
@@ -78,17 +78,17 @@ Releases are published to npm as [`sili-bot`](https://www.npmjs.com/package/sili
 **Option 1: Install globally from npm** (exposes `silibot`, `sili`, and `sili-bot`)
 
 ```bash
-npm install -g sili-bot@0.1.0
+npm install -g sili-bot@0.2.0
 # or
-pnpm add -g sili-bot@0.1.0
+pnpm add -g sili-bot@0.2.0
 ```
 
 **Option 2: Run once without installing** to create `./sili-bot`
 
 ```bash
-npx sili-bot@0.1.0 init
+npx sili-bot@0.2.0 init
 # or
-pnpm dlx sili-bot@0.1.0 init
+pnpm dlx sili-bot@0.2.0 init
 ```
 
 **Option 3: Install globally from an exact commit SHA**
