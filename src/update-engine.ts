@@ -13,7 +13,13 @@ import {
   getKitVersion,
   shippedTemplateFor,
 } from './constants.js';
-import { isPlainObject, isSafeRelativeManifestKey } from './manifest.js';
+import {
+  assertCliNotOlder,
+  isPlainObject,
+  isSafeRelativeManifestKey,
+  parseManifest,
+  serializeManifest,
+} from './manifest.js';
 import { readGitignoreBlock, readManagedTemplate } from './templates.js';
 import {
   createUnifiedDiff,
@@ -599,6 +605,8 @@ export function applyUpdatePlan(
     return { backupDirRel: null, cliVersion: plan.cliVersion };
   }
   const needsFileWrites = plan.actions.length > 0;
+  // Settled before any write, so that the journal can record exactly what will be written.
+  applyPlanToManifest(manifest, plan);
 
   let backupDirRel: string | null = null;
   if (needsFileWrites) {
@@ -629,11 +637,18 @@ export function applyUpdatePlan(
       opId,
       createdAt: new Date().toISOString(),
       backupDir: backupDirRel,
-      targets: plan.actions.map((a) => ({
-        relPath: a.relPath,
-        existedBefore: a.existedBefore,
-        newSha: a.newSha,
-      })),
+      targets: [
+        ...plan.actions.map((a) => ({
+          relPath: a.relPath,
+          existedBefore: a.existedBefore,
+          newSha: a.newSha,
+        })),
+        {
+          relPath: MANIFEST_FILE,
+          existedBefore: true,
+          newSha: sha256Text(serializeManifest(manifest)),
+        },
+      ],
     };
     workspace.writeAtomic(UPDATE_JOURNAL_REL, `${JSON.stringify(journal, null, 2)}\n`);
 
@@ -666,37 +681,14 @@ export function applyUpdatePlan(
         );
       }
 
-      switch (action.kind) {
-        case 'retire-managed':
-          workspace.removeFile(action.relPath);
-          delete manifest.managed[action.relPath];
-          break;
-        case 'add-managed':
-        case 'restore-missing':
-        case 'safe-update':
-        case 'accepted-overwrite':
-          workspace.writeAtomic(action.relPath, action.newContent);
-          setManagedBaseline(manifest, action.relPath, action.template, action.newSha);
-          break;
-        case 'gitignore-update':
-          workspace.writeAtomic(action.relPath, action.newContent);
-          break;
-        default: {
-          const _exhaustive: never = action;
-          void _exhaustive;
-        }
+      if (action.kind === 'retire-managed') {
+        workspace.removeFile(action.relPath);
+      } else {
+        workspace.writeAtomic(action.relPath, action.newContent);
       }
     }
   }
 
-  for (const refresh of plan.manifestShaRefreshes) {
-    setManagedBaseline(manifest, refresh.relPath, refresh.template, refresh.newSha);
-  }
-  for (const relPath of plan.unmanaged) {
-    delete manifest.managed[relPath];
-  }
-
-  manifest.kitVersion = plan.cliVersion;
   workspace.writeManifest(manifest);
 
   if (needsFileWrites && workspace.exists(UPDATE_JOURNAL_REL)) {
@@ -704,6 +696,23 @@ export function applyUpdatePlan(
   }
 
   return { backupDirRel, cliVersion: plan.cliVersion };
+}
+
+function applyPlanToManifest(manifest: Manifest, plan: UpdatePlan): void {
+  for (const action of plan.actions) {
+    if (action.kind === 'retire-managed') {
+      delete manifest.managed[action.relPath];
+    } else if (action.kind !== 'gitignore-update') {
+      setManagedBaseline(manifest, action.relPath, action.template, action.newSha);
+    }
+  }
+  for (const refresh of plan.manifestShaRefreshes) {
+    setManagedBaseline(manifest, refresh.relPath, refresh.template, refresh.newSha);
+  }
+  for (const relPath of plan.unmanaged) {
+    delete manifest.managed[relPath];
+  }
+  manifest.kitVersion = plan.cliVersion;
 }
 
 function setManagedBaseline(
@@ -904,15 +913,16 @@ function parseRecoveryTargets(
 }
 
 /**
- * Return true when the file at `target` is neither the pre-update version nor what the update wrote,
- * which means someone else changed it and recovery must not overwrite or delete it.
+ * Return true unless the file at `target` is provably the pre-update version or what the update wrote.
+ * Anything else may be someone's edit, so recovery must not overwrite or delete it. Journals from
+ * v0.1.0 do not record what the update wrote, so there only the pre-update version counts as proof.
  */
 function isChangedSinceUpdate(
   workspace: Workspace,
   target: RecoveryTarget,
   backupDirRel: string,
 ): boolean {
-  if (target.newSha === undefined || !workspace.exists(target.relPath)) {
+  if (!workspace.exists(target.relPath)) {
     return false;
   }
   if (!workspace.stat(target.relPath).isFile()) {
@@ -930,6 +940,43 @@ function isChangedSinceUpdate(
   );
 }
 
+function readManifestUnlessCorrupt(workspace: Workspace, relPath: string): Manifest | null {
+  try {
+    return parseManifest(workspace.readText(relPath));
+  } catch (err: unknown) {
+    if (getErrorCode(err) === 'CORRUPT_MANIFEST') return null;
+    throw err;
+  }
+}
+
+/**
+ * Point the baselines of rolled-back files at their restored versions in a manifest that recovery
+ * keeps because it changed independently. Everything else in it, such as new bots, stays.
+ */
+function rollBackBaselines(
+  workspace: Workspace,
+  backupDirRel: string,
+  rolledBack: readonly string[],
+): void {
+  const backupRel = `${backupDirRel}/${MANIFEST_FILE}`;
+  const current = readManifestUnlessCorrupt(workspace, MANIFEST_FILE);
+  const backup = workspace.exists(backupRel) ? readManifestUnlessCorrupt(workspace, backupRel) : null;
+  if (!current || !backup) return;
+
+  const before = serializeManifest(current);
+  for (const relPath of rolledBack) {
+    const entry = backup.managed[relPath];
+    if (entry) {
+      current.managed[relPath] = entry;
+    } else {
+      delete current.managed[relPath];
+    }
+  }
+  if (serializeManifest(current) !== before) {
+    workspace.writeManifest(current);
+  }
+}
+
 /**
  * Inspect or execute recovery from an interrupted update recorded in `.silibot/tmp/in-progress.json`.
  */
@@ -940,6 +987,11 @@ export function recoverUpdate(
   const journal = readAndValidateJournal(workspace);
   if (!journal) {
     return { kind: 'nothing' };
+  }
+
+  const currentManifest = readManifestUnlessCorrupt(workspace, MANIFEST_FILE);
+  if (currentManifest) {
+    assertCliNotOlder(currentManifest);
   }
 
   const opId = journal.opId;
@@ -992,11 +1044,16 @@ export function recoverUpdate(
     }
   }
 
+  if (kept.some((relPath) => relPath === MANIFEST_FILE)) {
+    rollBackBaselines(workspace, backupDirRel, [...restored, ...removed]);
+  }
+
   workspace.removeFile(UPDATE_JOURNAL_REL);
 
   return {
     kind: 'recovered',
     opId,
+    backupDirRel,
     restored,
     removed,
     kept,

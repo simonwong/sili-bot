@@ -333,7 +333,7 @@ test('17. interrupted update recovery: in-progress.json halts update; --recover 
     writeJson(path.join(target, '.silibot', 'tmp', 'in-progress.json'), {
       opId,
       backupDir: backupRelDir,
-      targets: ['AGENTS.md'],
+      targets: [{ relPath: 'AGENTS.md', existedBefore: true, newSha: sha256Text(partialCorruptContent) }],
     });
 
     const blockedRes = runCli(['update'], { cwd: target });
@@ -524,11 +524,19 @@ test('19c. interrupted add-managed update recovery removes newly added file and 
     delete preCrashManifest.managed[addedRel];
     writeJson(path.join(target, backupRelDir, '.silibot.json'), preCrashManifest);
 
-    writeText(path.join(target, addedRel), '# Partial newly added skill\n');
+    const addedContent = '# Partial newly added skill\n';
+    writeText(path.join(target, addedRel), addedContent);
     writeJson(path.join(target, '.silibot', 'tmp', 'in-progress.json'), {
       opId,
       backupDir: backupRelDir,
-      targets: [{ relPath: addedRel, existedBefore: false }],
+      targets: [
+        { relPath: addedRel, existedBefore: false, newSha: sha256Text(addedContent) },
+        {
+          relPath: '.silibot.json',
+          existedBefore: true,
+          newSha: sha256Text(readText(path.join(target, '.silibot.json'))),
+        },
+      ],
     });
 
     const recoverRes = runCli(['update', '--recover'], { cwd: target });

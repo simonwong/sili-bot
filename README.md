@@ -142,7 +142,7 @@ silibot init --bot news-research --clone writer-bot
 | Clone behavior | Paths |
 | --- | --- |
 | Copied | Only `BOT.md`, `.env.example`, `scripts/`, `.agents/skills/`, and `.claude/skills/` |
-| Never copied | Every other path, plus credential files (such as `.env.production`, `credentials.json`, or `secrets/`), symlinks, `node_modules/`, and caches inside the copied directories |
+| Never copied | Every other path, plus credential files (such as `.env.production`, `credentials.json`, `.npmrc`, `*.pem`, or `secrets/`), symlinks, `node_modules/`, and caches inside the copied directories |
 | Generated fresh for the new sub-bot | `AGENTS.md`, `bot.json`, `MEMORY.md`, and `STATUS.md` |
 
 The command prints the source paths it left behind. Names cannot reveal a key pasted into a script or `BOT.md`, so read those files before you share a clone.
@@ -271,7 +271,7 @@ Set `SILIBOT_ROOT` in your environment to target a workspace when invoking `sili
 ### Update safety mechanics
 
 - **Downgrade refusal.** A CLI older than the `kitVersion` or `schemaVersion` in `.silibot.json` refuses to modify the workspace.
-- **Crash recovery.** Every write batch records an undo journal at `.silibot/tmp/in-progress.json` and stores prior file versions in `.silibot/backups/`. Interrupted updates halt until you run `silibot update --recover`, which leaves files alone if someone changed them after the interruption.
+- **Crash recovery.** Every write batch records an undo journal at `.silibot/tmp/in-progress.json` and stores prior file versions in `.silibot/backups/`. Interrupted updates halt until you run `silibot update --recover`, which leaves files alone if they may contain edits made after the interruption and lists them.
 - **Path and lock protection.** Path resolution rejects `..` escapes and symlinks pointing inside or outside the root. A lock file at `.silibot/lock` prevents concurrent writes. A leftover lock is cleared automatically only when its process on this machine has ended.
 
 ### Doctor diagnostics

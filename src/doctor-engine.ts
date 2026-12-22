@@ -158,7 +158,9 @@ function checkManifest(
     `Manifest valid (schema v${manifest.schemaVersion}, kit v${manifest.kitVersion}, ${Object.keys(manifest.managed).length} managed, ${Object.keys(manifest.bots).length} bots).`,
   );
   if (newerInstance) {
-    addCheck('kit-version', 'warn', newerInstance);
+    addCheck('kit-version', 'warn', newerInstance, {
+      hint: `Until then, '${CLI_BIN} doctor --fix' makes no repairs here.`,
+    });
   }
 }
 
@@ -935,7 +937,7 @@ export function runDiagnostics(
   workspace: Workspace,
   manifest: Manifest,
   git: GitAdapter,
-  { fix = false, homeDir = os.homedir() }: { fix?: boolean; homeDir?: string } = {},
+  { fix: fixRequested = false, homeDir = os.homedir() }: { fix?: boolean; homeDir?: string } = {},
 ): DoctorReport {
   const checks: DoctorCheck[] = [];
   const addCheck: AddCheckFn = (id, severity, message, extra = {}) => {
@@ -956,6 +958,8 @@ export function runDiagnostics(
 
   const botDirsOnDisk = workspace.listBotDirs();
   const newerInstance = describeNewerInstance(manifest);
+  // Repairs would write this CLI's older rules into the newer workspace.
+  const fix = fixRequested && newerInstance === null;
 
   checkManifest(manifest, newerInstance, addCheck);
   checkInterruptedOperations(workspace, addCheck);

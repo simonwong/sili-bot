@@ -284,9 +284,10 @@ export type RecoveryResult =
   | {
       kind: 'recovered';
       opId: string;
+      backupDirRel: string;
       restored: string[];
       removed: string[];
-      /** Files changed by someone else since the interrupted update; left untouched. */
+      /** Files that may have been edited since the interrupted update; their content is not rolled back. */
       kept: string[];
     };
 

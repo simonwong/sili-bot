@@ -85,10 +85,13 @@ export const CLAUDE_CONFLICT_FILES: readonly string[] = [
 export const CREDENTIAL_PATH_PATTERNS: readonly RegExp[] = [
   /(?:^|\/)\.env(?![^/]*\.(?:example|sample|template)$)(?:\.[^/]+)?$/i,
   /(?:^|\/)secrets(?:\/|$)/i,
-  /(?:^|\/)credentials(?![^/]*\.(?:example|sample|template)\.json$)[^/]*\.json$/i,
+  /(?:^|\/)(?:credentials|client[_-]secret|service[_-]account)(?![^/]*\.(?:example|sample|template)\.json$)[^/]*\.json$/i,
   /\.local\.json$/i,
   /(?:^|\/)(?:auth|token|cookies)\.json$/i,
   /(?:^|\/)id_(?:rsa|ecdsa|ed25519)$/i,
+  /(?:^|\/)\.(?:npmrc|netrc|pypirc|pgpass|git-credentials)$/i,
+  /(?:^|\/)\.(?:aws|docker|gnupg|kube|ssh)(?:\/|$)/i,
+  /\.(?:pem|p12|pfx)$/i,
 ];
 
 export const SENSITIVE_TRACKED_PATTERNS: readonly RegExp[] = [

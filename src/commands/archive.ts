@@ -1,6 +1,7 @@
 import { archiveBot } from '../bots.js';
 import { CLI_BIN, getErrorMessage } from '../constants.js';
 import { assertCliNotOlder } from '../manifest.js';
+import { readGitignoreBlock } from '../templates.js';
 import type { CliContext } from '../types.js';
 import { Workspace } from '../workspace.js';
 
@@ -28,13 +29,13 @@ export async function runArchive({
 
   try {
     const workspace = Workspace.open(cwd);
-    const { archiveDirRel } = await workspace.withLock(() => {
+    const { archiveDirRel, gitignoreStatus } = await workspace.withLock(() => {
       workspace.assertNoPendingUpdate();
       const manifest = workspace.readManifest();
       assertCliNotOlder(manifest);
-      const result = archiveBot(workspace, manifest, botId);
-      workspace.writeManifest(manifest);
-      return result;
+      // Rules from an older version may not cover every credential file the archive will hold.
+      const gitignoreStatus = workspace.syncGitignore(readGitignoreBlock());
+      return { ...archiveBot(workspace, manifest, botId), gitignoreStatus };
     });
 
     if (archiveDirRel === null) {
@@ -42,6 +43,9 @@ export async function runArchive({
     } else {
       stdout.write(`Archived bot '${botId}' to ${archiveDirRel}/\n`);
       stdout.write('  Nothing was deleted; this includes any .env file or secrets/ directory.\n');
+    }
+    if (gitignoreStatus !== 'skipped') {
+      stdout.write('  Refreshed the managed block in .gitignore.\n');
     }
     stdout.write('\nStill to check by hand:\n');
     stdout.write(`  1. Schedules or automations in your host that start '${botId}'\n`);

@@ -496,9 +496,9 @@ export class Workspace {
 
     try {
       if (Buffer.isBuffer(content)) {
-        fs.writeFileSync(tmpPath, content, { flag: 'wx' });
+        fs.writeFileSync(tmpPath, content, { flag: 'wx', mode: mode ?? 0o666 });
       } else {
-        fs.writeFileSync(tmpPath, String(content), { encoding: 'utf8', flag: 'wx' });
+        fs.writeFileSync(tmpPath, String(content), { encoding: 'utf8', flag: 'wx', mode: mode ?? 0o666 });
       }
       if (mode !== undefined) {
         fs.chmodSync(tmpPath, mode);
@@ -553,7 +553,8 @@ export class Workspace {
   }
 
   /**
-   * Copy a directory tree from `srcAbsDir` into `destRelDir`, preserving executable bits,
+   * Copy a directory tree from `srcAbsDir` into `destRelDir`, preserving executable bits (or, for
+   * jailed sources, the whole file mode),
    * optionally substituting placeholders, skipping symlinks, and optionally jailing source reads.
    */
   copyTree(
@@ -598,8 +599,9 @@ export class Workspace {
 
           const st = fs.statSync(childSrc);
           const buf = jailSrcToRoot ? this.readBytes(childSrc) : fs.readFileSync(childSrc);
-          const isExec = (st.mode & 0o111) !== 0;
-          const opts = isExec ? { mode: st.mode & 0o777 } : {};
+          // Files from the workspace keep their mode, so a private file never becomes readable to others.
+          const keepMode = jailSrcToRoot || (st.mode & 0o111) !== 0;
+          const opts = keepMode ? { mode: st.mode & 0o777 } : {};
 
           let payload: string | Buffer = buf;
           if (replacements && typeof replacements === 'object' && buf.indexOf(0) === -1) {

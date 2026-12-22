@@ -142,7 +142,7 @@ silibot init --bot news-research --clone writer-bot
 | 克隆行为 | 涉及路径 |
 | --- | --- |
 | 复制 | 仅 `BOT.md`、`.env.example`、`scripts/`、`.agents/skills/` 与 `.claude/skills/` |
-| 不复制 | 其他所有路径，以及上述目录内的凭证文件（例如 `.env.production`、`credentials.json` 或 `secrets/`）、软链接、`node_modules/` 与缓存 |
+| 不复制 | 其他所有路径，以及上述目录内的凭证文件（例如 `.env.production`、`credentials.json`、`.npmrc`、`*.pem` 或 `secrets/`）、软链接、`node_modules/` 与缓存 |
 | 为新子 Bot 重新生成 | `AGENTS.md`、`bot.json`、`MEMORY.md` 与 `STATUS.md` |
 
 命令会列出没有复制的源路径。工具只能按文件名识别凭证，无法发现直接写在脚本或 `BOT.md` 里的密钥，分享克隆结果前请先检查这些文件。
@@ -271,7 +271,7 @@ Sili Bot 将工作区文件划分为三层所有权，确保内核升级不会�
 ### 升级安全机制
 
 - **禁止降级。** 当 CLI 版本低于 `.silibot.json` 中的 `kitVersion` 或 `schemaVersion` 时，拒绝修改工作区。
-- **崩溃恢复。** 每次写入前会记录回滚日志 `.silibot/tmp/in-progress.json`，并将旧文件备份至 `.silibot/backups/`。若更新中断，后续更新会要求先运行 `silibot update --recover`；中断后被改动过的文件不会被恢复操作覆盖。
+- **崩溃恢复。** 每次写入前会记录回滚日志 `.silibot/tmp/in-progress.json`，并将旧文件备份至 `.silibot/backups/`。若更新中断，后续更新会要求先运行 `silibot update --recover`；中断后可能被改动过的文件不会被覆盖，恢复时会逐一列出。
 - **路径与并发锁防护。** 路径解析拒绝 `..` 越界及指向工作区内外任意位置的软链接，`.silibot/lock` 防止并发写入。只有确认锁所属进程在本机已经结束时，才会自动清除残留锁。
 
 ### 体检检查项

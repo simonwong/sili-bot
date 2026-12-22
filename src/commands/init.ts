@@ -182,9 +182,9 @@ async function runInitBot({
       workspace.assertNoPendingUpdate();
       const manifest = workspace.readManifest();
       assertCliNotOlder(manifest);
-      const res = addBot(workspace, manifest, { botId, source, description });
-      workspace.writeManifest(manifest);
-      return res;
+      // The new bot's kernel relies on rules that a workspace from an older version may lack.
+      const gitignoreStatus = workspace.syncGitignore(readGitignoreBlock());
+      return { ...addBot(workspace, manifest, { botId, source, description }), gitignoreStatus };
     });
 
     const modeLabel = result.mode === 'clone' ? `cloned from '${clone}'` : 'blank scaffold';
@@ -192,9 +192,12 @@ async function runInitBot({
     stdout.write(`Created bot '${result.botId}' (${modeLabel}) at bots/${result.botId}/\n`);
     stdout.write(`  Managed kernel: ${result.managedAgentsRel}\n`);
     stdout.write(`  Files created:  ${result.createdFiles.length}\n`);
+    if (result.gitignoreStatus !== 'skipped') {
+      stdout.write('  Refreshed the managed block in .gitignore.\n');
+    }
     if (result.notCopied.length > 0) {
       stdout.write(`  Not copied from '${clone}': ${result.notCopied.join(', ')}\n`);
-      stdout.write('    A clone takes only BOT.md, .env.example, scripts/, and skills, without credential files.\n');
+      stdout.write('    A clone takes only BOT.md, .env.example, scripts/, and skills, without files whose names mark them as credentials.\n');
     }
     stdout.write('\nNext steps:\n');
     stdout.write(

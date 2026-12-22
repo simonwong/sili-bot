@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { CREDENTIAL_PATH_PATTERNS, getKitVersion } from '../dist/constants.js';
 import { compareVersions } from '../dist/text.js';
 import type { DoctorCheck } from '../dist/types.js';
-import { recoverUpdate } from '../dist/update-engine.js';
+import { applyUpdatePlan, planUpdate, recoverUpdate } from '../dist/update-engine.js';
 import { Workspace } from '../dist/workspace.js';
 import {
   REPO_ROOT,
@@ -80,11 +80,14 @@ test('credential patterns and the managed .gitignore block agree', () => {
     const secret = [
       '.env', '.env.local', '.env.production', 'bots/a/.env', 'bots/a/scripts/.env.prod',
       'bots/a/secrets/token.txt', 'bots/a/data/x/credentials.local.json', 'bots/a/credentials.json',
-      'bots/a/auth.json', 'bots/a/scripts/id_ed25519',
+      'bots/a/auth.json', 'bots/a/scripts/id_ed25519', 'bots/a/scripts/.npmrc', '.netrc', 'bots/a/.git-credentials',
+      'bots/a/scripts/.ssh/config', 'bots/a/scripts/.aws/credentials', 'bots/a/scripts/tls.pem',
+      'bots/a/scripts/client_secret_1.json', 'bots/a/service-account.json',
     ];
     const harmless = [
       '.env.silibot.example', 'bots/a/.env.example', 'bots/a/.env.sample', 'bots/a/data/tokens.json',
-      'bots/a/credentials.example.json', 'bots/a/scripts/environment.mjs', 'bots/a/memory/topics/secrets.md',
+      'bots/a/credentials.example.json', 'bots/a/scripts/environment.mjs', 'bots/a/client_secret.example.json', 'bots/a/scripts/npmrc.md',
+      'bots/a/memory/topics/secrets.md',
     ];
     const isCredential = (p: string): boolean => CREDENTIAL_PATH_PATTERNS.some((re) => re.test(p));
     const isIgnored = (p: string): boolean => runGit(['check-ignore', '-q', '--no-index', p], { cwd: target }).status === 0;
@@ -108,6 +111,7 @@ test('clone copies only allowed paths, skips credentials inside them, and report
       'scripts/data/map.json': '{}\n',
       'scripts/AGENTS.md': 'notes\n',
       'scripts/.env.prod': 'K=1\n',
+      'scripts/.npmrc': 'fixture\n',
       'scripts/node_modules/x/index.js': 'x\n',
       '.agents/skills/custom/SKILL.md': 'skill\n',
       '.env.production': 'K=1\n',
@@ -118,13 +122,17 @@ test('clone copies only allowed paths, skips credentials inside them, and report
       writeText(path.join(src, rel), body);
     }
 
+    writeText(path.join(src, 'scripts', 'private.txt'), 'x\n');
+    fs.chmodSync(path.join(src, 'scripts', 'private.txt'), 0o600);
+
     const out = addBot(target, 'copy-bot', '--clone', 'src-bot');
     const files = listFilesRecursive(path.join(target, 'bots', 'copy-bot'));
     assert.deepEqual(files, [
       '.agents/skills/custom/SKILL.md', '.env.example', 'AGENTS.md', 'BOT.md', 'MEMORY.md', 'STATUS.md',
-      'bot.json', 'scripts/AGENTS.md', 'scripts/data/map.json', 'scripts/run.mjs',
+      'bot.json', 'scripts/AGENTS.md', 'scripts/data/map.json', 'scripts/private.txt', 'scripts/run.mjs',
     ]);
-    for (const left of ['.env.production', 'credentials.json', 'secrets', 'notes.txt', 'scripts/.env.prod']) {
+    assert.equal(fs.statSync(path.join(target, 'bots', 'copy-bot', 'scripts', 'private.txt')).mode & 0o077, 0);
+    for (const left of ['.env.production', 'credentials.json', 'secrets', 'notes.txt', 'scripts/.env.prod', 'scripts/.npmrc']) {
       assert.match(out, new RegExp(`Not copied from 'src-bot':.*${left.replace(/\./g, '\\.')}`));
     }
   });
@@ -171,6 +179,71 @@ test('archive moves a bot aside, frees its ID, and cleans up manually removed bo
   });
 });
 
+test('init --bot and archive undo the move when the manifest cannot be saved', { skip: process.getuid?.() === 0 }, () => {
+  withWorkspace((target) => {
+    addBot(target, 'old-bot');
+    const before = readText(path.join(target, '.silibot.json'));
+    fs.chmodSync(target, 0o555);
+    try {
+      assert.equal(runCli(['init', '--bot', 'new-bot'], { cwd: target }).status, 1);
+      assert.equal(runCli(['archive', 'old-bot'], { cwd: target }).status, 1);
+    } finally {
+      fs.chmodSync(target, 0o755);
+    }
+    assert.equal(exists(path.join(target, 'bots', 'new-bot')), false);
+    assert.equal(exists(path.join(target, 'bots', 'old-bot', 'BOT.md')), true);
+    assert.equal(readText(path.join(target, '.silibot.json')), before);
+    addBot(target, 'new-bot');
+    assert.equal(runCli(['archive', 'old-bot'], { cwd: target }).status, 0);
+  });
+});
+
+test('bot IDs that would make the manifest unreadable are rejected', () => {
+  withWorkspace((target) => {
+    for (const id of ['constructor', 'prototype']) {
+      assert.equal(runCli(['init', '--bot', id], { cwd: target }).status, 1, id);
+    }
+    assert.equal(runCli(['update', '--check'], { cwd: target }).status, 0);
+  });
+});
+
+test('archive keeps the registration when bots/ is a symlink or cannot be read', { skip: process.getuid?.() === 0 }, () => {
+  withWorkspace((target, root) => {
+    addBot(target, 'old-bot');
+    const bots = path.join(target, 'bots');
+    const before = readText(path.join(target, '.silibot.json'));
+
+    fs.chmodSync(bots, 0o000);
+    const unreadable = runCli(['archive', 'old-bot'], { cwd: target });
+    fs.chmodSync(bots, 0o755);
+    assert.equal(unreadable.status, 1);
+
+    fs.renameSync(bots, path.join(root, 'real-bots'));
+    fs.symlinkSync(path.join(root, 'real-bots'), bots);
+    assert.equal(runCli(['archive', 'old-bot'], { cwd: target }).status, 1);
+    assert.equal(readText(path.join(target, '.silibot.json')), before);
+  });
+});
+
+test('archive and init --bot refresh ignore rules from an older version first', () => {
+  withWorkspace((target) => {
+    addBot(target, 'old-bot');
+    writeText(path.join(target, 'bots', 'old-bot', 'secrets', 'token.txt'), 'fixture\n');
+    const outdated = 'mine\n# >>> sili-bot managed >>>\n.env\n# <<< sili-bot managed <<<\n';
+    writeText(path.join(target, '.gitignore'), outdated);
+    const res = runCli(['archive', 'old-bot'], { cwd: target });
+    assert.match(res.stdout, /Refreshed the managed block/);
+    assert.match(readText(path.join(target, '.gitignore')), /^mine\n/);
+    const untracked = runGit(['ls-files', '-o', '--exclude-standard'], { cwd: target }).stdout;
+    assert.match(untracked, /\.silibot\/archive\/old-bot/);
+    assert.doesNotMatch(untracked, /token\.txt/);
+
+    writeText(path.join(target, '.gitignore'), outdated);
+    addBot(target, 'new-bot');
+    assert.match(readText(path.join(target, '.gitignore')), /secrets\//);
+  });
+});
+
 test('an older CLI refuses to write to a newer workspace, and doctor explains it', () => {
   withWorkspace((target) => {
     setManifest(target, (m) => { m.kitVersion = '999.0.0'; });
@@ -184,6 +257,11 @@ test('an older CLI refuses to write to a newer workspace, and doctor explains it
     assert.equal(doctorChecks(target, 'kit-version')[0]?.severity, 'warn');
     assert.equal(runCli(['doctor', '--fix'], { cwd: target }).status, 0);
     assert.match(readText(path.join(target, '.gitignore')), /future-rule/);
+    fs.rmSync(path.join(target, '.gitignore'));
+    fs.rmSync(path.join(target, 'shared'), { recursive: true });
+    runCli(['doctor', '--fix'], { cwd: target });
+    assert.equal(exists(path.join(target, '.gitignore')), false);
+    assert.equal(exists(path.join(target, 'shared')), false);
     assert.equal(readText(path.join(target, '.silibot.json')), before);
     assert.equal(exists(path.join(target, 'bots', 'new-bot')), false);
   });
@@ -278,6 +356,99 @@ test('recovery restores what the update wrote but keeps files changed afterwards
     assert.equal(exists(path.join(target, 'added.md')), false);
     assert.equal(readText(path.join(target, 'appeared.md')), 'someone else\n');
     assert.equal(exists(path.join(target, JOURNAL)), false);
+  });
+});
+
+test('recovery from a v0.1.0 journal, which has no hashes, never replaces a file that differs from its backup', () => {
+  withWorkspace((target) => {
+    const backup = '.silibot/backups/op';
+    const manifestText = readText(path.join(target, '.silibot.json'));
+    writeText(path.join(target, backup, 'edited.md'), 'before\n');
+    writeText(path.join(target, backup, 'gone.md'), 'before\n');
+    writeText(path.join(target, backup, '.silibot.json'), manifestText.replace(/"kitVersion": "[^"]+"/, '"kitVersion": "0.0.1"'));
+    writeText(path.join(target, 'edited.md'), 'mine\n');
+    writeText(path.join(target, 'AGENTS.md'), 'mine\n');
+    writeJson(path.join(target, JOURNAL), {
+      opId: 'op',
+      backupDir: backup,
+      targets: [
+        { relPath: 'edited.md', existedBefore: true },
+        { relPath: 'gone.md', existedBefore: true },
+        { relPath: 'AGENTS.md', existedBefore: false },
+      ],
+    });
+    const res = runCli(['update', '--recover'], { cwd: target });
+    assert.equal(res.status, 0, res.stderr);
+    assert.match(res.stdout, /Not rolled back.*edited\.md, AGENTS\.md, \.silibot\.json/);
+    assert.match(res.stdout, /backups\/op/);
+    assert.equal(readText(path.join(target, 'edited.md')), 'mine\n');
+    assert.equal(readText(path.join(target, 'AGENTS.md')), 'mine\n');
+    assert.equal(readText(path.join(target, 'gone.md')), 'before\n');
+    assert.equal(readText(path.join(target, '.silibot.json')), manifestText);
+  });
+});
+
+/** Interrupt a real update after its last write, so that only the journal is left to clear. */
+function interruptUpdate(target: string): { oldAgents: string; oldSha: string } {
+  const oldAgents = '# Old kernel\n';
+  const oldSha = sha256Text(oldAgents);
+  writeText(path.join(target, 'AGENTS.md'), oldAgents);
+  setManifest(target, (m) => {
+    m.kitVersion = '0.0.1';
+    m.managed['AGENTS.md'] = { template: 'managed/root.AGENTS.md', baseSha256: oldSha };
+  });
+  const ws = new Workspace(target);
+  const removeFile = ws.removeFile.bind(ws);
+  ws.removeFile = (rel) => {
+    if (rel === '.silibot/tmp/in-progress.json') throw new Error('interrupted');
+    return removeFile(rel);
+  };
+  const manifest = ws.readManifest();
+  assert.throws(() => applyUpdatePlan(ws, manifest, planUpdate(ws, manifest, null)), /interrupted/);
+  assert.notEqual(readText(path.join(target, 'AGENTS.md')), oldAgents);
+  return { oldAgents, oldSha };
+}
+
+test('recovery rolls back the manifest of an interrupted update', () => {
+  withWorkspace((target) => {
+    const { oldAgents, oldSha } = interruptUpdate(target);
+    const res = runCli(['update', '--recover'], { cwd: target });
+    assert.equal(res.status, 0, res.stderr);
+    assert.doesNotMatch(res.stdout, /Not rolled back/);
+    assert.equal(readText(path.join(target, 'AGENTS.md')), oldAgents);
+    const manifest = readManifestFile(path.join(target, '.silibot.json'));
+    assert.equal(manifest.kitVersion, '0.0.1');
+    assert.equal(manifest.managed['AGENTS.md']?.baseSha256, oldSha);
+  });
+});
+
+test('recovery keeps a manifest that changed since, except for the baselines of files it rolls back', () => {
+  withWorkspace((target) => {
+    const { oldAgents, oldSha } = interruptUpdate(target);
+    setManifest(target, (m) => { m.bots['later-bot'] = { createdAt: '2026-01-01T00:00:00.000Z' }; });
+
+    const res = runCli(['update', '--recover'], { cwd: target });
+    assert.equal(res.status, 0, res.stderr);
+    const manifest = readManifestFile(path.join(target, '.silibot.json'));
+    assert.ok(manifest.bots['later-bot']);
+    assert.equal(manifest.managed['AGENTS.md']?.baseSha256, oldSha);
+    assert.equal(readText(path.join(target, 'AGENTS.md')), oldAgents);
+    assert.match(runCli(['update', '--check'], { cwd: target }).stdout, /\[safe-update\] AGENTS\.md/);
+  });
+});
+
+test('recovery refuses a workspace that a newer CLI has updated since', () => {
+  withWorkspace((target) => {
+    interruptUpdate(target);
+    setManifest(target, (m) => { m.kitVersion = '999.0.0'; });
+    const before = readText(path.join(target, 'AGENTS.md'));
+    for (const args of [['update', '--recover'], ['update', '--recover', '--check']]) {
+      const res = runCli(args, { cwd: target });
+      assert.equal(res.status, 1);
+      assert.match(res.stderr, /v999\.0\.0/);
+    }
+    assert.equal(readText(path.join(target, 'AGENTS.md')), before);
+    assert.equal(exists(path.join(target, JOURNAL)), true);
   });
 });
 

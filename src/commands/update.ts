@@ -24,10 +24,14 @@ function toList(val: string | string[] | undefined): string[] {
   return Array.isArray(val) ? val : [val];
 }
 
-function printKeptOnRecovery(kept: readonly string[], stdout: WritableStreamLike): void {
+function printKeptOnRecovery(
+  { kept, backupDirRel }: { kept: readonly string[]; backupDirRel: string },
+  stdout: WritableStreamLike,
+): void {
   if (kept.length > 0) {
     stdout.write(
-      `  Left alone, changed since the interrupted update (${kept.length}): ${kept.join(', ')}\n`,
+      `  Not rolled back, may contain later edits (${kept.length}): ${kept.join(', ')}\n` +
+        `    Versions from before the update, if any, are in ${backupDirRel}/\n`,
     );
   }
 }
@@ -43,7 +47,7 @@ function printRecoveryResult(result: RecoveryResult, stdout: WritableStreamLike)
       for (const target of result.targets) {
         stdout.write(`  - ${target.existedBefore ? 'restore' : 'remove'}: ${target.relPath}\n`);
       }
-      printKeptOnRecovery(result.kept, stdout);
+      printKeptOnRecovery(result, stdout);
       return 0;
     case 'recovered':
       stdout.write(`Recovered incomplete update ${result.opId || ''}.\n`);
@@ -55,7 +59,7 @@ function printRecoveryResult(result: RecoveryResult, stdout: WritableStreamLike)
           `  Removed newly-created files (${result.removed.length}): ${result.removed.join(', ')}\n`,
         );
       }
-      printKeptOnRecovery(result.kept, stdout);
+      printKeptOnRecovery(result, stdout);
       stdout.write(`  Cleared journal: ${UPDATE_JOURNAL_REL}\n`);
       return 0;
     default: {

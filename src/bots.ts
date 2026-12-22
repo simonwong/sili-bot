@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   BOT_ID_REGEX,
   BOT_REQUIRED_SUBDIRS,
+  CLI_BIN,
   CREDENTIAL_PATH_PATTERNS,
   INTERNAL_DIR,
   MANIFEST_FILE,
@@ -100,7 +101,8 @@ export function validateBotId(id: unknown): BotIdValidationResult {
   if (WINDOWS_RESERVED_NAMES.has(lower)) {
     return { ok: false, error: `Invalid bot ID "${id}": reserved operating system device name.` };
   }
-  if (RESERVED_BOT_IDS.has(lower)) {
+  // Names such as `constructor` would make the manifest unreadable.
+  if (RESERVED_BOT_IDS.has(lower) || !isSafeRelativeManifestKey(id)) {
     return { ok: false, error: `Invalid bot ID "${id}": reserved sili-bot identifier.` };
   }
   return { ok: true };
@@ -196,7 +198,26 @@ function writeBlankTemplateFile(
 }
 
 /**
- * Create and register a new sub-bot under `bots/<botId>/` from a blank scaffold or clone source.
+ * Move a bot directory and save the manifest that goes with it, moving it back if saving fails.
+ */
+function moveDirAndWriteManifest(
+  workspace: Workspace,
+  manifest: Manifest,
+  fromAbsDir: string,
+  toAbsDir: string,
+): void {
+  fs.renameSync(fromAbsDir, toAbsDir);
+  try {
+    workspace.writeManifest(manifest);
+  } catch (err: unknown) {
+    fs.renameSync(toAbsDir, fromAbsDir);
+    throw err;
+  }
+}
+
+/**
+ * Create a new sub-bot under `bots/<botId>/` from a blank scaffold or clone source, and register it
+ * in `manifest` and on disk. On failure, neither the directory nor the registration remains.
  */
 export function addBot(
   workspace: Workspace,
@@ -236,7 +257,7 @@ export function addBot(
   if (workspace.exists(botRelDir)) {
     throw new SilibotError(
       'UNTRACKED_DIR_EXISTS',
-      `Refusing to adopt or overwrite existing untracked directory: ${botRelDir}`,
+      `Refusing to adopt or overwrite existing untracked directory: ${botRelDir}. To move it aside, run '${CLI_BIN} archive ${botId}'.`,
     );
   }
 
@@ -359,20 +380,21 @@ export function addBot(
     }
 
     workspace.ensureDir(botsRelDir);
-    fs.renameSync(stageAbsDir, workspace.resolveSafe(botRelDir));
+    manifest.managed[managedAgentsRel] = {
+      template: SUB_AGENTS_TEMPLATE,
+      baseSha256: subAgents.sha256,
+    };
+    manifest.bots[botId] = {
+      createdAt: new Date().toISOString(),
+      ...(cloneId !== null ? { clonedFrom: cloneId } : {}),
+    };
+    moveDirAndWriteManifest(workspace, manifest, stageAbsDir, workspace.resolveSafe(botRelDir));
   } catch (err: unknown) {
+    delete manifest.managed[managedAgentsRel];
+    delete manifest.bots[botId];
     fs.rmSync(stageAbsDir, { recursive: true, force: true });
     throw err;
   }
-
-  manifest.managed[managedAgentsRel] = {
-    template: SUB_AGENTS_TEMPLATE,
-    baseSha256: subAgents.sha256,
-  };
-  manifest.bots[botId] = {
-    createdAt: new Date().toISOString(),
-    ...(cloneId !== null ? { clonedFrom: cloneId } : {}),
-  };
 
   return {
     botId,
@@ -396,19 +418,11 @@ export function archiveBot(workspace: Workspace, manifest: Manifest, botId: stri
   const botRelDir = `bots/${botId}`;
   const registered = Object.prototype.hasOwnProperty.call(manifest.bots, botId);
   // Compare against real directory names: `exists` would match a wrong-case ID on macOS and Windows.
-  const onDisk = workspace.listBotDirs().includes(botId);
+  // Unlike `listBotDirs`, this throws when `bots/` cannot be read, which does not mean the bot is gone.
+  const onDisk =
+    workspace.exists('bots') && fs.readdirSync(workspace.resolveSafe('bots')).includes(botId);
   if (!registered && !onDisk) {
     throw new SilibotError('BOT_NOT_FOUND', `No bot '${botId}' in ${MANIFEST_FILE} or on disk.`);
-  }
-
-  let archiveDirRel: string | null = null;
-  if (onDisk) {
-    if (workspace.isSymlink(botRelDir)) {
-      throw new SilibotError('SYMLINK_FORBIDDEN', `Refusing to archive symlink: ${botRelDir}`);
-    }
-    workspace.ensureDir(ARCHIVE_DIR_REL);
-    archiveDirRel = `${ARCHIVE_DIR_REL}/${botId}-${makeOpId()}`;
-    fs.renameSync(workspace.resolveSafe(botRelDir), workspace.resolveSafe(archiveDirRel));
   }
 
   delete manifest.bots[botId];
@@ -418,5 +432,21 @@ export function archiveBot(workspace: Workspace, manifest: Manifest, botId: stri
     }
   }
 
+  if (!onDisk) {
+    workspace.writeManifest(manifest);
+    return { archiveDirRel: null };
+  }
+
+  if (!workspace.stat(botRelDir).isDirectory()) {
+    throw new SilibotError('ENOTDIR', `Refusing to archive '${botRelDir}': not a directory.`);
+  }
+  workspace.ensureDir(ARCHIVE_DIR_REL);
+  const archiveDirRel = `${ARCHIVE_DIR_REL}/${botId}-${makeOpId()}`;
+  moveDirAndWriteManifest(
+    workspace,
+    manifest,
+    workspace.resolveSafe(botRelDir),
+    workspace.resolveSafe(archiveDirRel),
+  );
   return { archiveDirRel };
 }
