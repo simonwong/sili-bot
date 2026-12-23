@@ -28,7 +28,7 @@
 **Codex** · **Claude Code** v2.1.277 及以上 · **Antigravity**（`agy`）· **T3 Code** · **Cursor** · **Grok Build** · **Devin** CLI 与 Desktop
 
 ```bash
-npx sili-bot@0.1.0 init   # 创建 ./sili-bot
+npx sili-bot@0.2.0 init   # 创建 ./sili-bot
 cd sili-bot               # 在此目录启动你的 AI 工具会话
 ```
 
@@ -78,17 +78,17 @@ Sili Bot 通过清晰的磁盘文件布局和四条确定性命令解决这些�
 **方式 1：从 npm 全局安装**（注册 `silibot`、`sili` 与 `sili-bot` 命令）
 
 ```bash
-npm install -g sili-bot@0.1.0
+npm install -g sili-bot@0.2.0
 # 或
-pnpm add -g sili-bot@0.1.0
+pnpm add -g sili-bot@0.2.0
 ```
 
 **方式 2：免安装一次性初始化** `./sili-bot`
 
 ```bash
-npx sili-bot@0.1.0 init
+npx sili-bot@0.2.0 init
 # 或
-pnpm dlx sili-bot@0.1.0 init
+pnpm dlx sili-bot@0.2.0 init
 ```
 
 **方式 3：按精确 Commit SHA 全局安装**
