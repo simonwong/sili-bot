@@ -1,14 +1,13 @@
-# Comments on every pull request whether it includes a changeset, with a link to add one.
+# Comments on each pull request from a branch in this repository whether it includes a changeset, with a link to add one.
 # Non-blocking: a PR without a changeset can still merge (tests, docs, CI-only changes).
 # Follows https://changesets.dev/guide/automating (non-blocking custom workflow).
 #
-# Uses pull_request_target so fork PRs get comments too. This is safe here because the
-# workflow only checks out and reads files; it never installs or runs PR code.
-# Do NOT add install/build/test steps to this workflow.
+# Uses pull_request because GitHub blocks pull_request_target in public repositories by default.
+# Fork PRs are skipped: their token is read-only, so the comment would fail.
 name: Changeset Status
 
 on:
-  pull_request_target:
+  pull_request:
 
 permissions: {}
 
@@ -19,7 +18,7 @@ concurrency:
 jobs:
   pr-status:
     # Skip the "chore: release" PR opened by release.yml; it never has changesets.
-    if: ${{ !startsWith(github.head_ref, 'changeset-release/') }}
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'changeset-release/') }}
     runs-on: ubuntu-slim
     permissions:
       contents: read
