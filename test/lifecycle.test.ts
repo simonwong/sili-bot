@@ -584,10 +584,10 @@ test('doctor reports missing commits, outdated .gitignore rules, open credential
   });
 });
 
-test('README install commands pin the released version', () => {
+test('README install commands use the latest release', () => {
   for (const name of ['README.md', 'README.zh-CN.md']) {
     const pins = readText(path.join(REPO_ROOT, name)).match(/sili-bot@[\w.-]+/g) ?? [];
     assert.ok(pins.length > 0);
-    assert.deepEqual([...new Set(pins)], [`sili-bot@${getKitVersion()}`], name);
+    assert.deepEqual([...new Set(pins)], ['sili-bot@latest'], name);
   }
 });

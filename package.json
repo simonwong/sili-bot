@@ -52,7 +52,7 @@
     "test": "pnpm run build && pnpm run build:test && node --test .test-dist/*.test.js",
     "prepare": "node --input-type=module -e \"import fs from 'node:fs'; fs.rmSync('dist', { recursive: true, force: true });\" && tsc -p tsconfig.build.json",
     "changeset": "changeset",
-    "version-packages": "changeset version && node scripts/sync-readme-version.mjs",
+    "version-packages": "changeset version",
     "release": "changeset publish"
   },
   "devDependencies": {
