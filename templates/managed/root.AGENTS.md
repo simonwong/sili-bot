@@ -32,6 +32,8 @@ Keep `MEMORY.md` at or below 150 lines and 4096 UTF-8 bytes.
 5. Store structured datasets and bulk records in `data/` as SQLite, CSV, or JSON files instead of Markdown.
 6. When a fact changes, replace its line instead of adding a second one.
 7. Keep `MEMORY.md` free of session summaries, transient task progress, facts that can be read again from files or commands, and secrets.
+8. Before saying you do not remember something, search `memory/` with several keywords. Entries in `memory/archive/` are outdated.
+9. Write memory in the user's language, with absolute dates instead of "tomorrow" or "last week".
 
 ## Facts, procedures, and cache hygiene
 
