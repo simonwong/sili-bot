@@ -1,6 +1,6 @@
 ---
 name: silibot-doctor
-description: Diagnose workspace health, guide bounded memory consolidation, and coordinate safe repairs.
+description: Diagnose workspace health, guide memory cleanup and requests to forget something, and coordinate safe repairs.
 ---
 
 # Silibot doctor
@@ -27,22 +27,25 @@ Run this procedure only as the main bot at the instance root. Never edit `AGENTS
    - For `secret-permissions`, run `chmod 600` on the listed paths after confirmation without opening the files.
    - For a missing registered bot directory or an unregistered one, offer `silibot archive <bot-id>`.
 4. Review Tier-2 hygiene warnings with the user and apply only the cleanup steps they approve:
-   - For `memory-budget`, or when the user asks to consolidate memory, work on `MEMORY.md` in this order. Audit a sub-bot `bots/<name>/MEMORY.md` only if the user asks to debug that sub-bot, and keep its topics and archive under `bots/<name>/memory/`.
-     1. Copy missed lessons and decisions with their reasons from recent `memory/daily/` logs. Resolve relative dates against the date of the log, not today.
-     2. Merge overlapping notes without losing information. Every distinct fact, name, date, and reason must survive in the merged note. Do not merge notes about different subjects, and keep the language of the originals.
-     3. Move detailed material into `memory/topics/<topic>.md` and leave a one-line pointer.
-     4. List the stale, transient, and merged-away entries, and remove them only after the user confirms. First write the new notes, then append each old entry word for word to `memory/archive/YYYY-MM.md` with today's date and the reason, and only then remove it from `MEMORY.md`.
-     5. Check that `MEMORY.md` is at or below 150 lines and 4096 bytes with `## Lessons` at the top. To restore an entry, copy it back from the archive.
+   - For `memory-budget`, or when the user asks to consolidate memory, follow these steps. Do not change any file before step 3. Audit a sub-bot `bots/<name>/MEMORY.md` only if the user asks to debug that sub-bot, and keep its topics and archive under `bots/<name>/memory/`.
+     1. Draft the new `MEMORY.md` with `## Lessons` at the top, at or below 150 lines and 4096 bytes:
+        - Add missed lessons and decisions with their reasons from recent `memory/daily/` logs. Resolve relative dates against the date of the log, not today.
+        - Merge overlapping notes. Every distinct fact, name, date, and reason must survive. Do not merge notes about different subjects, and keep the language of the originals.
+        - Replace detailed material with a one-line pointer to `memory/topics/<topic>.md`.
+     2. Show the user every entry that would be merged away, moved, or removed as stale or transient, and wait for confirmation.
+     3. Write the topic files. Then append each merged-away or removed entry word for word to `memory/archive/YYYY-MM.md` with today's date and the reason.
+     4. Write the new `MEMORY.md` last. To restore an entry later, copy it back from the archive.
    - When the user asks to forget something, find it in `MEMORY.md` and everywhere under `memory/`, including `memory/archive/`, show the matches, and delete them after confirmation. Do not archive them. Tell the user that earlier Git commits may still contain the text.
+   - When you find a password, token, or key in `MEMORY.md` or `memory/`, report only the file and line, never the value. Do not archive it or copy it to another file. Delete it after confirmation, and tell the user to rotate it because earlier Git commits may still contain it.
    - For `user-budget`, trim stale details out of `USER.md` or move shared project notes into `shared/` or `memory/topics/` so `USER.md` stays under 1500 words.
    - For `bot-budget`, move procedures from the flagged `BOT.md` into a skill and reference data into `memory/topics/`.
    - For `daily-archive`, extract durable facts and lessons from older logs into `memory/topics/` or `MEMORY.md`, then confirm before moving those logs into monthly folders such as `memory/daily/YYYY-MM/`. Old logs are not loaded at startup, so there is no need to delete them.
-   - For `daily-size`, condense the flagged log after confirmation: move bulk output into `data/` and reference details into `memory/topics/`, and keep one line per event with a pointer.
+   - For `daily-size`, condense the flagged log after confirmation. First write bulk output to `data/` and details to `memory/topics/` in the directory of the bot that owns the log, such as `bots/<name>/data/`. Then shorten the log to one line per event with a pointer. Keep every distinct fact.
    - For `backup-bloat`, list `.silibot/backups/` snapshots and ask for confirmation before removing older snapshots while keeping the newest 3 to 5 snapshots.
 5. Re-run `silibot doctor` and report the updated `ok`, `warn`, and `error` counts.
 
 ## Safety rules
 
 - Never read, print, or copy secret values from any `.env` file or `secrets/` directory.
-- Never delete `MEMORY.md` entries, `memory/daily/` logs, or `.silibot/backups/` snapshots without explicit user confirmation.
+- Never delete `MEMORY.md` entries, files or entries under `memory/`, or `.silibot/backups/` snapshots without explicit user confirmation.
 - Never load `bots/<name>/MEMORY.md` during routine root checks unless the user explicitly asks to audit that sub-bot.

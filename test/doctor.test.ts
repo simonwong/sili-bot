@@ -359,7 +359,7 @@ test('30. daily-archive warns when memory/daily or bots/<id>/memory/daily exceed
   }
 });
 
-test('30b. daily-size warns only for the newest two daily logs above 16384 bytes', () => {
+test('30b. daily-size warns only for logs of the newest two days above 16384 bytes', () => {
   const root = createTempDir();
   try {
     const target = path.join(root, 'daily-size');
@@ -390,6 +390,20 @@ test('30b. daily-size warns only for the newest two daily logs above 16384 bytes
     assert.deepEqual(warns.map((c) => c.path).sort(), [
       'bots/alpha-bot/memory/daily/2026-12-15.md',
       'memory/daily/2026-12-14.md',
+    ]);
+
+    assert.ok(
+      warns.some((c) => c.hint?.includes('bots/alpha-bot/data/')),
+      'The hint for a sub-bot log must point into that bot directory',
+    );
+
+    // Several logs on one day must not hide each other or the previous day.
+    writeText(path.join(rootDaily, '2026-12-15-part2.md'), bigLog);
+    writeText(path.join(rootDaily, '2026-12-15.old.md'), 'short\n');
+    assert.deepEqual(sizeChecks().map((c) => c.path).sort(), [
+      'bots/alpha-bot/memory/daily/2026-12-15.md',
+      'memory/daily/2026-12-14.md',
+      'memory/daily/2026-12-15-part2.md',
     ]);
 
     assert.equal(runCli(['doctor', '--fix'], { cwd: target }).status, 0);

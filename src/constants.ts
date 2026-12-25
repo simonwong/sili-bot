@@ -50,8 +50,8 @@ export const MEMORY_MAX_BYTES = 4096;
 export const USER_MD_MAX_WORDS = 1500;
 export const BOT_MD_MAX_BYTES = 16384;
 export const DAILY_LOG_WARN_COUNT = 60;
-/** Bots read up to this many of the newest daily logs in full at startup. */
-export const DAILY_LOG_STARTUP_COUNT = 2;
+/** Bots read the logs of up to this many recent days in full at startup. */
+export const DAILY_LOG_STARTUP_DAYS = 2;
 export const DAILY_LOG_MAX_BYTES = 16384;
 export const BACKUP_SNAPSHOT_WARN_COUNT = 5;
 

@@ -8,7 +8,7 @@ import {
   CLI_BIN,
   CLAUDE_CONFLICT_FILES,
   DAILY_LOG_MAX_BYTES,
-  DAILY_LOG_STARTUP_COUNT,
+  DAILY_LOG_STARTUP_DAYS,
   DAILY_LOG_WARN_COUNT,
   DOCTOR_REQUIRED_DIRS,
   HARD_AGENTS_ERROR_BYTES,
@@ -853,6 +853,10 @@ function checkUserBudget(workspace: Workspace, addCheck: AddCheckFn): void {
   }
 }
 
+function logDay(name: string): string {
+  return name.slice(0, 'YYYY-MM-DD'.length);
+}
+
 /**
  * Warn when a log that bots read in full at startup is large enough to crowd the context window.
  */
@@ -869,28 +873,27 @@ function checkDailyLogSizes(
 
   let warnings = 0;
   for (const relDir of dirs) {
-    const newestLogs = (listDirEntriesIfPresent(workspace, relDir) ?? [])
+    const names = (listDirEntriesIfPresent(workspace, relDir) ?? [])
       .filter((entry) => entry.isFile() && DAILY_LOG_NAME.test(entry.name))
       .map((entry) => entry.name)
-      .sort()
-      .slice(-DAILY_LOG_STARTUP_COUNT);
+      .sort();
+    // Compare days, not files: one day can have several logs, such as 2026-12-15-part2.md.
+    const days = new Set(names.map(logDay));
+    const recentDays = new Set([...days].slice(-DAILY_LOG_STARTUP_DAYS));
+    const botPrefix = relDir.slice(0, -'memory/daily'.length);
 
-    for (const name of newestLogs) {
+    for (const name of names.filter((candidate) => recentDays.has(logDay(candidate)))) {
       const relPath = `${relDir}/${name}`;
-      const content = readRegularTextIfPresent(workspace, relPath);
-      if (content === null) {
-        continue;
-      }
-      const bytes = utf8ByteLength(content);
+      const bytes = workspace.stat(relPath).size;
       if (bytes > DAILY_LOG_MAX_BYTES) {
         warnings += 1;
         addCheck(
           'daily-size',
           'warn',
-          `${relPath} is ${bytes} UTF-8 bytes (exceeds recommended ${DAILY_LOG_MAX_BYTES} bytes).`,
+          `${relPath} is ${bytes} bytes (exceeds recommended ${DAILY_LOG_MAX_BYTES} bytes).`,
           {
             path: relPath,
-            hint: 'Bots read the newest logs at startup. Move bulk output into data/ and details into memory/topics/; keep one line per event.',
+            hint: `Bots read the newest logs at startup. Move bulk output into ${botPrefix}data/ and details into ${botPrefix}memory/topics/; keep one line per event.`,
           },
         );
       }

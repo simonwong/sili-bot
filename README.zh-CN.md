@@ -123,7 +123,8 @@ silibot init .            # 或使用当前目录
 | “克隆 writer-bot，命名为 news-research。” | `silibot-add-bot` | 复制职责、脚本和技能，不复制记忆、数据和凭证。 |
 | “归档 writer-bot。” | `silibot-add-bot` | 把 Bot 移到 `.silibot/archive/`，并列出需要你手动检查的定时任务和账号。 |
 | “检查一下工作区。” | `silibot-doctor` | 运行 `silibot doctor`，先处理安全错误，修复前会征求你的同意。 |
-| “整理一下你的记忆。” | `silibot-doctor` | 从近期日志补录遗漏的教训，合并重复笔记，并把细节移到 `memory/topics/`。经你确认后，把过期条目移到 `memory/archive/`。 |
+| “整理一下你的记忆。” | `silibot-doctor` | 起草一份更短的 `MEMORY.md`：从近期日志补录遗漏的教训，合并重复笔记，并把细节移到 `memory/topics/`。经你确认后才写入，移除的条目保留在 `memory/archive/`。 |
+| “忘掉我以前的地址。” | `silibot-doctor` | 在 `MEMORY.md` 和 `memory/` 中查找，列出匹配内容，经你确认后删除。 |
 | “检查 sili-bot 有没有更新。” | `silibot-update` | 预览变更，解释冲突，经你确认后再更新。详见[更新](#更新)。 |
 
 也可以按名称调用技能，例如在 Claude Code 中输入 `/silibot-doctor`，在 Codex 中输入 `$silibot-doctor`。这些技能放在工作区根目录，只能在主 Bot 会话中使用。
@@ -309,7 +310,7 @@ silibot update --keep AGENTS.md     # 保留你的版本，直到新版本再次
   | `memory-budget` | `MEMORY.md` 或 `bots/*/MEMORY.md` 超过 150 行或 4096 UTF-8 字节。 |
   | `user-budget` | `USER.md` 去除 HTML 注释后超过 1500 词（同时计入英文词与中文汉字）。 |
   | `daily-archive` | `memory/daily/` 或 `bots/*/memory/daily/` 中的 Markdown 日志超过 60 份。Bot 启动时不加载旧日志，所以这只影响整洁。可以把旧日志移入 `memory/daily/2026-01/` 这样的目录。 |
-  | `daily-size` | `memory/daily/` 或 `bots/*/memory/daily/` 中最新的两份日志，有任意一份超过 16384 UTF-8 字节。Bot 启动时会读取这些日志。 |
+  | `daily-size` | `memory/daily/` 或 `bots/*/memory/daily/` 中最近两天的日志，有任意一份超过 16384 字节。Bot 启动时会读取这些日志。 |
   | `bot-budget` | `BOT.md` 或 `bots/*/BOT.md` 超过 16384 UTF-8 字节。 |
   | `backup-bloat` | `.silibot/backups/` 中的历史快照目录超过 5 份。 |
   | `git-commits` | 仓库还没有任何提交，内容尚未纳入版本管理。 |
@@ -349,7 +350,7 @@ sili-bot/
         ├── MEMORY.md             # Tier 2：子 Bot 私有记忆
         ├── STATUS.md             # Tier 2：供主 Bot 读取的状态
         ├── scripts/              # 子 Bot 专属脚本（需要密钥时在本地创建 .env）
-        ├── memory/               # 子 Bot 私有 daily/ 与 topics/
+        ├── memory/               # 子 Bot 私有 daily/、topics/ 与 archive/
         ├── data/                 # 结构化数据：SQLite、CSV 或 JSON
         ├── secrets/              # 运行时获得的凭证（由脚本创建，已 gitignore）
         ├── .agents/skills/       # 子 Bot 跨宿主技能目录
