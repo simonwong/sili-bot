@@ -858,7 +858,7 @@ function logDay(name: string): string {
 }
 
 /**
- * Warn when a log that bots read in full at startup is large enough to crowd the context window.
+ * Warn when a log that bots read in full at startup is larger than DAILY_LOG_MAX_BYTES.
  */
 function checkDailyLogSizes(
   workspace: Workspace,
@@ -877,7 +877,7 @@ function checkDailyLogSizes(
       .filter((entry) => entry.isFile() && DAILY_LOG_NAME.test(entry.name))
       .map((entry) => entry.name)
       .sort();
-    // Compare days, not files: one day can have several logs, such as 2026-12-15-part2.md.
+    // Compare days, not files. One day can have several logs, such as 2026-12-15-part2.md.
     const days = new Set(names.map(logDay));
     const recentDays = new Set([...days].slice(-DAILY_LOG_STARTUP_DAYS));
     const botPrefix = relDir.slice(0, -'memory/daily'.length);

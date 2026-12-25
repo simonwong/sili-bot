@@ -35,8 +35,8 @@ Run this procedure only as the main bot at the instance root. Never edit `AGENTS
      2. Show the user every entry that would be merged away, moved, or removed as stale or transient, and wait for confirmation.
      3. Write the topic files. Then append each merged-away or removed entry word for word to `memory/archive/YYYY-MM.md` with today's date and the reason.
      4. Write the new `MEMORY.md` last. To restore an entry later, copy it back from the archive.
-   - When the user asks to forget something, find it in `MEMORY.md` and everywhere under `memory/`, including `memory/archive/`, show the matches, and delete them after confirmation. Do not archive them. Tell the user that earlier Git commits may still contain the text.
-   - When you find a password, token, or key in `MEMORY.md` or `memory/`, report only the file and line, never the value. Do not archive it or copy it to another file. Delete it after confirmation, and tell the user to rotate it because earlier Git commits may still contain it.
+   - When the user asks to forget something, search `MEMORY.md` and everything under `memory/`, including `memory/archive/`. Show the matches and delete them after confirmation. Do not archive them. Tell the user that earlier Git commits may still contain the text.
+   - When you find a password, token, or key in `MEMORY.md` or `memory/`, report only the file and line, never the value. Do not archive it or copy it to another file. Delete it after confirmation. Tell the user to rotate it, because earlier Git commits may still contain it.
    - For `user-budget`, trim stale details out of `USER.md` or move shared project notes into `shared/` or `memory/topics/` so `USER.md` stays under 1500 words.
    - For `bot-budget`, move procedures from the flagged `BOT.md` into a skill and reference data into `memory/topics/`.
    - For `daily-archive`, extract durable facts and lessons from older logs into `memory/topics/` or `MEMORY.md`, then confirm before moving those logs into monthly folders such as `memory/daily/YYYY-MM/`. Old logs are not loaded at startup, so there is no need to delete them.

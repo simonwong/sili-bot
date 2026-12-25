@@ -123,7 +123,7 @@ silibot init .            # 或使用当前目录
 | “克隆 writer-bot，命名为 news-research。” | `silibot-add-bot` | 复制职责、脚本和技能，不复制记忆、数据和凭证。 |
 | “归档 writer-bot。” | `silibot-add-bot` | 把 Bot 移到 `.silibot/archive/`，并列出需要你手动检查的定时任务和账号。 |
 | “检查一下工作区。” | `silibot-doctor` | 运行 `silibot doctor`，先处理安全错误，修复前会征求你的同意。 |
-| “整理一下你的记忆。” | `silibot-doctor` | 起草一份更短的 `MEMORY.md`：从近期日志补录遗漏的教训，合并重复笔记，并把细节移到 `memory/topics/`。经你确认后才写入，移除的条目保留在 `memory/archive/`。 |
+| “整理一下你的记忆。” | `silibot-doctor` | 给你看一份更短的 `MEMORY.md` 草稿。草稿会合并重复笔记，补上近期日志里遗漏的教训，并把细节移到 `memory/topics/`。经你确认后才保存，移除的条目存入 `memory/archive/`。 |
 | “忘掉我以前的地址。” | `silibot-doctor` | 在 `MEMORY.md` 和 `memory/` 中查找，列出匹配内容，经你确认后删除。 |
 | “检查 sili-bot 有没有更新。” | `silibot-update` | 预览变更，解释冲突，经你确认后再更新。详见[更新](#更新)。 |
 
@@ -240,7 +240,8 @@ silibot update --keep AGENTS.md     # 保留你的版本，直到新版本再次
 - **其余内容放哪里。** 每日日志写入 `memory/daily/YYYY-MM-DD.md`，结构化数据以 SQLite、CSV 或 JSON 存入 `data/`。
 - **回忆。** Bot 说自己不记得之前，会先搜索 `memory/`。
 - **写法。** Bot 用你的语言写记忆，并使用绝对日期。
-- **清理。** 整理时移除的条目会存入 `memory/archive/YYYY-MM.md`，可以恢复。你要求主 Bot 忘记某件事时，它会把 `memory/` 中的相关内容一并删除，但更早的 Git 提交里可能仍有记录。
+- **清理。** 整理时移除的条目会存入 `memory/archive/YYYY-MM.md`，可以恢复。
+- **忘记。** 你要求主 Bot 忘记某件事时，它会在你确认后删除 `MEMORY.md` 和 `memory/` 中的相关内容。更早的 Git 提交里可能仍有记录。
 - **新技能。** 同一个多步流程成功超过一次后，Bot 会提议把它保存为 `.agents/skills/<name>/SKILL.md`，经你确认后才创建。
 
 ### 人设与每日回顾
@@ -310,7 +311,7 @@ silibot update --keep AGENTS.md     # 保留你的版本，直到新版本再次
   | `memory-budget` | `MEMORY.md` 或 `bots/*/MEMORY.md` 超过 150 行或 4096 UTF-8 字节。 |
   | `user-budget` | `USER.md` 去除 HTML 注释后超过 1500 词（同时计入英文词与中文汉字）。 |
   | `daily-archive` | `memory/daily/` 或 `bots/*/memory/daily/` 中的 Markdown 日志超过 60 份。Bot 启动时不加载旧日志，所以这只影响整洁。可以把旧日志移入 `memory/daily/2026-01/` 这样的目录。 |
-  | `daily-size` | `memory/daily/` 或 `bots/*/memory/daily/` 中最近两天的日志，有任意一份超过 16384 字节。Bot 启动时会读取这些日志。 |
+  | `daily-size` | `memory/daily/` 或 `bots/*/memory/daily/` 中最新两个日期的日志里，有任意一份超过 16384 字节。Bot 启动时会读取这些日志。 |
   | `bot-budget` | `BOT.md` 或 `bots/*/BOT.md` 超过 16384 UTF-8 字节。 |
   | `backup-bloat` | `.silibot/backups/` 中的历史快照目录超过 5 份。 |
   | `git-commits` | 仓库还没有任何提交，内容尚未纳入版本管理。 |
