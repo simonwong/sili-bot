@@ -123,7 +123,7 @@ The main bot has three built-in skills that run the CLI for you. Ask in your own
 | "Clone writer-bot as news-research." | `silibot-add-bot` | Copies the role, scripts, and skills. Memory, data, and credentials stay behind. |
 | "Archive writer-bot." | `silibot-add-bot` | Moves the bot to `.silibot/archive/` and lists the schedules and accounts you need to check by hand. |
 | "Check the workspace." | `silibot-doctor` | Runs `silibot doctor`, starts with security errors, and asks before it repairs anything. |
-| "Clean up your memory." | `silibot-doctor` | Merges overlapping notes, removes outdated ones, adds lessons missing from recent daily logs, and moves details to `memory/topics/`. |
+| "Clean up your memory." | `silibot-doctor` | Adds lessons missing from recent daily logs, merges overlapping notes, and moves details to `memory/topics/`. After you confirm, moves outdated entries to `memory/archive/`. |
 | "Check for sili-bot updates." | `silibot-update` | Previews the changes, explains any conflicts, and updates after you confirm. See [Updating](#updating). |
 
 You can also call a skill by name, such as `/silibot-doctor` in Claude Code or `$silibot-doctor` in Codex. The skills live in the workspace root and work only in a main bot session.
@@ -237,6 +237,9 @@ Keep one Git repository at the workspace root. Never run `git init` inside `bots
 - **What goes in.** Your corrections go under `## Lessons` at the top. Decisions with reasons, workspace rules, environment problems, and pointers to `memory/topics/*.md` follow.
 - **What stays out.** Session summaries, task progress, secrets, and facts that a file or command can provide.
 - **Where the rest goes.** Daily logs go to `memory/daily/YYYY-MM-DD.md`. Structured data goes to `data/` as SQLite, CSV, or JSON.
+- **Recall.** A bot searches `memory/` before it says that it does not remember something.
+- **Wording.** Bots write memory in your language and use absolute dates.
+- **Cleanup.** Entries removed during a cleanup move to `memory/archive/YYYY-MM.md`, so you can restore them. When you ask the main bot to forget something, it deletes the text from `memory/` too, but earlier Git commits may still contain it.
 - **New skills.** When a multi-step workflow has succeeded more than once, the bot offers to save it as `.agents/skills/<name>/SKILL.md`. It creates the skill only after you confirm.
 
 ### Persona and daily review
@@ -306,6 +309,7 @@ To run `silibot` from outside a workspace, set the `SILIBOT_ROOT` environment va
   | `memory-budget` | `MEMORY.md` or `bots/*/MEMORY.md` exceeds 150 lines or 4096 UTF-8 bytes. |
   | `user-budget` | `USER.md` exceeds 1500 words after stripping HTML comments, counting both Latin words and CJK ideographs. |
   | `daily-archive` | `memory/daily/` or `bots/*/memory/daily/` holds more than 60 Markdown logs. Bots do not load old logs at startup, so this only affects tidiness. Move old logs into folders such as `memory/daily/2026-01/`. |
+  | `daily-size` | One of the two newest logs in `memory/daily/` or `bots/*/memory/daily/` exceeds 16384 UTF-8 bytes. Bots read these logs at startup. |
   | `bot-budget` | `BOT.md` or `bots/*/BOT.md` exceeds 16384 UTF-8 bytes. |
   | `backup-bloat` | `.silibot/backups/` holds more than 5 snapshot directories. |
   | `git-commits` | The repository has no commits yet, so nothing is versioned. |
@@ -330,7 +334,8 @@ sili-bot/
 ├── MEMORY.md                     # Tier 2: main bot memory (<= 150 lines, 4 KiB)
 ├── memory/
 │   ├── daily/                    # Daily logs YYYY-MM-DD.md
-│   └── topics/                   # Detailed topic notes
+│   ├── topics/                   # Detailed topic notes
+│   └── archive/                  # Entries removed by a cleanup (created when needed)
 ├── shared/
 │   ├── SITES.md                  # Cross-bot sites and public asset links
 │   └── scripts/                  # Shared scripts

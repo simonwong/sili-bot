@@ -7,6 +7,8 @@ import {
   BOT_MD_MAX_BYTES,
   CLI_BIN,
   CLAUDE_CONFLICT_FILES,
+  DAILY_LOG_MAX_BYTES,
+  DAILY_LOG_STARTUP_COUNT,
   DAILY_LOG_WARN_COUNT,
   DOCTOR_REQUIRED_DIRS,
   HARD_AGENTS_ERROR_BYTES,
@@ -42,6 +44,7 @@ const NESTED_GIT_SKIP_DIRS: ReadonlySet<string> = new Set([
   '__pycache__',
 ]);
 const NESTED_GIT_MAX_DEPTH = 4;
+const DAILY_LOG_NAME = /^\d{4}-\d{2}-\d{2}.*\.md$/;
 const BOT_METADATA_FILES: readonly string[] = ['bot.json', 'BOT.md', 'STATUS.md'];
 
 type AddCheckFn = (
@@ -850,6 +853,59 @@ function checkUserBudget(workspace: Workspace, addCheck: AddCheckFn): void {
   }
 }
 
+/**
+ * Warn when a log that bots read in full at startup is large enough to crowd the context window.
+ */
+function checkDailyLogSizes(
+  workspace: Workspace,
+  manifest: Manifest,
+  botDirsOnDisk: readonly string[],
+  addCheck: AddCheckFn,
+): void {
+  const dirs = [
+    'memory/daily',
+    ...getSortedSubBotIds(manifest, botDirsOnDisk).map((botId) => `bots/${botId}/memory/daily`),
+  ];
+
+  let warnings = 0;
+  for (const relDir of dirs) {
+    const newestLogs = (listDirEntriesIfPresent(workspace, relDir) ?? [])
+      .filter((entry) => entry.isFile() && DAILY_LOG_NAME.test(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+      .slice(-DAILY_LOG_STARTUP_COUNT);
+
+    for (const name of newestLogs) {
+      const relPath = `${relDir}/${name}`;
+      const content = readRegularTextIfPresent(workspace, relPath);
+      if (content === null) {
+        continue;
+      }
+      const bytes = utf8ByteLength(content);
+      if (bytes > DAILY_LOG_MAX_BYTES) {
+        warnings += 1;
+        addCheck(
+          'daily-size',
+          'warn',
+          `${relPath} is ${bytes} UTF-8 bytes (exceeds recommended ${DAILY_LOG_MAX_BYTES} bytes).`,
+          {
+            path: relPath,
+            hint: 'Bots read the newest logs at startup. Move bulk output into data/ and details into memory/topics/; keep one line per event.',
+          },
+        );
+      }
+    }
+  }
+
+  if (warnings === 0) {
+    addCheck(
+      'daily-size',
+      'ok',
+      `The newest daily logs are within budget (<= ${DAILY_LOG_MAX_BYTES} bytes each).`,
+    );
+  }
+}
+
 function checkDailyArchives(
   workspace: Workspace,
   manifest: Manifest,
@@ -974,6 +1030,7 @@ export function runDiagnostics(
   checkBotMetadata(workspace, manifest, addCheck);
   checkMemoryBudgets(workspace, manifest, botDirsOnDisk, addCheck);
   checkUserBudget(workspace, addCheck);
+  checkDailyLogSizes(workspace, manifest, botDirsOnDisk, addCheck);
   checkDailyArchives(workspace, manifest, botDirsOnDisk, addCheck);
   checkBackupBloat(workspace, addCheck);
 

@@ -359,6 +359,46 @@ test('30. daily-archive warns when memory/daily or bots/<id>/memory/daily exceed
   }
 });
 
+test('30b. daily-size warns only for the newest two daily logs above 16384 bytes', () => {
+  const root = createTempDir();
+  try {
+    const target = path.join(root, 'daily-size');
+    initInstance(target);
+    assert.equal(runCli(['init', '--bot', 'alpha-bot'], { cwd: target }).status, 0);
+
+    const rootDaily = path.join(target, 'memory', 'daily');
+    const botDaily = path.join(target, 'bots', 'alpha-bot', 'memory', 'daily');
+    const sizeChecks = () => {
+      const res = runCli(['doctor', '--json'], { cwd: target });
+      assert.equal(res.status, 0);
+      return parseDoctorReport(res).checks.filter((c) => c.id === 'daily-size');
+    };
+
+    // An older log, a file that is not a daily log, and a log at the exact limit must all pass.
+    writeText(path.join(rootDaily, '2026-12-01.md'), 'x'.repeat(20000));
+    writeText(path.join(rootDaily, 'notes.md'), 'x'.repeat(20000));
+    writeText(path.join(rootDaily, '2026-12-14.md'), 'short\n');
+    writeText(path.join(rootDaily, '2026-12-15.md'), 'x'.repeat(16384));
+    assert.deepEqual(sizeChecks().map((c) => c.severity), ['ok']);
+
+    // The limit counts UTF-8 bytes, so 6000 Chinese characters exceed it.
+    const bigLog = '记'.repeat(6000);
+    writeText(path.join(rootDaily, '2026-12-14.md'), bigLog);
+    writeText(path.join(botDaily, '2026-12-15.md'), bigLog);
+    const warns = sizeChecks();
+    assert.ok(warns.every((c) => c.severity === 'warn'));
+    assert.deepEqual(warns.map((c) => c.path).sort(), [
+      'bots/alpha-bot/memory/daily/2026-12-15.md',
+      'memory/daily/2026-12-14.md',
+    ]);
+
+    assert.equal(runCli(['doctor', '--fix'], { cwd: target }).status, 0);
+    assert.equal(readText(path.join(rootDaily, '2026-12-14.md')), bigLog);
+  } finally {
+    removeDir(root);
+  }
+});
+
 test('31. backup-bloat warns when .silibot/backups/ exceeds 5 snapshot directories', () => {
   const root = createTempDir();
   try {
