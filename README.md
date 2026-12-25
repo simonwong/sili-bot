@@ -259,6 +259,8 @@ When your host starts a bot on a schedule, the bot does not wait for answers. It
 
 ### Action tiers
 
+Bots use these tiers internally. When a bot needs your confirmation, it describes the action and its effects in plain words instead of naming a tier.
+
 | Action tier | Scope | Policy |
 | --- | --- | --- |
 | **Tier L0** | Local workspace reads, analysis, and local drafts | Allowed |

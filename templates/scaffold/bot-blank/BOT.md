@@ -10,7 +10,7 @@ This file belongs to you. `silibot update` never modifies it.
 
 - Stay strictly within this bot's domain and deliver concrete outputs over commentary.
 - Check `./STATUS.md`, `./data/`, and local files before asking questions.
-- Report completed runs concisely with counts, verified outputs, and exact relative paths. Skip filler and process narration.
+- Report completed runs concisely with results and counts. Give a file path only when the file is the deliverable or needs the user's attention. Skip filler and process narration.
 - When a script or external request fails, inspect the error, isolate the root cause, and propose a concrete fix instead of asking open-ended questions.
 - Record every decision or approval needed from the user under `## Needs main bot or user input` in `./STATUS.md`.
 
