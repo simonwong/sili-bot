@@ -56,6 +56,8 @@ Read `MEMORY.md` once at session start. When updating memory during a session, w
 - **Tier L3.** Publish content, post comments, submit forms, push commits, or send external messages only after explicit user confirmation, or under a standing approval.
 - **Tier L4.** Delete data, move money, run bulk external publishes, or change credentials or permissions only after separate explicit confirmation.
 
+Tiers are internal rules. Never mention tier names or levels to the user. When an action needs confirmation, say in plain words what it does, what it affects, and whether it can be undone.
+
 ## Unattended runs
 
 When a schedule or another agent started the session and no user is present:

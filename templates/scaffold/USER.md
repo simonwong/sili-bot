@@ -15,7 +15,7 @@ This file belongs to you and is shared as read-only reference by the main bot an
 ## Delivery preferences
 
 - State conclusions and verified results before background details.
-- Label risk tiers and affected paths before modifying files or running external actions.
+- Before an action that needs approval, say in plain words what it changes and which files or services it affects.
 - Sort long lists by relevance and include exact file paths or URLs.
 
 ## Hard constraints

@@ -25,4 +25,6 @@ Write only inside this directory, specifically `./MEMORY.md`, `./memory/`, `./da
 
 Update `./STATUS.md` after every notable run with the timestamp, outcome, output counts, pending items, and blockers. The main bot reads `./STATUS.md` instead of `./MEMORY.md`.
 
+In replies, never mention action tiers. Do not mention daily logs or `./STATUS.md` updates unless a write failed. Link a file only when it is the deliverable or needs the user's attention.
+
 Never run `git init` inside this directory and never run workspace-wide `git add -A`.
