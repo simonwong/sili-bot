@@ -1,6 +1,6 @@
 {
   "name": "sili-bot",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "license": "MIT",
   "description": "Runtime-agnostic local multi-bot workspace specification and lifecycle CLI",
